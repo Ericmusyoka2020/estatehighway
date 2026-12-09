@@ -628,15 +628,18 @@
       const studentSearch = (document.getElementById('exam-student-search')?.value || '').trim().toLowerCase();
       sts = [...sts].sort((a,b) => (a.adm_no || '').localeCompare(b.adm_no || '', undefined, {numeric:true,sensitivity:'base'}));
       if (studentSearch) sts = sts.filter(s => `${s.full_name} ${s.adm_no}`.toLowerCase().includes(studentSearch));
+      const classSubjects = [...new Set(sts.flatMap(student => Array.isArray(student.subjects) ? student.subjects : []))];
+      const fallbackSubjects = classSubjects.length ? classSubjects : (DB.settings?.custom_subjects || []);
       box.innerHTML = sts.map(s => {
         const res = DB.examResults.find(r => r.exam_id === examId && r.student_id === s.id);
         const marks = res?.marks || {};
         const subComs = res?.subject_comments || {};
-        const subs = Array.isArray(s.subjects) ? s.subjects : [];
+        const selectedSubjects = Array.isArray(s.subjects) && s.subjects.length ? s.subjects : fallbackSubjects;
+        const subs = subjectFilter === 'ALL' ? selectedSubjects : selectedSubjects.filter(sub => sub === subjectFilter);
         return `<div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
           <div class="flex flex-wrap justify-between items-center gap-2">
             <span class="font-bold text-sm text-white">${s.full_name} (${s.adm_no})</span>
-            <span id="esum-${s.id}" class="text-xs font-bold text-emerald-400">Total: ${res?.total_marks ?? 0} | Avg: ${res?.average_marks ?? 0}% (${res?.performance_level ?? '-'}) </span>
+            <span id="esum-${s.id}" class="text-xs font-bold text-emerald-400">Total: ${res?.total_marks ?? 0} | Avg: ${res?.average_marks ?? 0}% (${res?.performance_level || perfLevel(Number(res?.average_marks || 0))})</span>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             ${subs.map(sub => `<div class="bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-1.5">
@@ -647,8 +650,6 @@
               </div>
               <input type="text" data-com-st="${s.id}" data-com-sub="${sub}" value="${subComs[sub] ?? ''}" placeholder="Teacher comment for ${sub}..."
                 class="sub-com-inp w-full px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-200" />
-              <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden')" class="px-2 py-1 rounded-lg bg-rose-600/20 border border-rose-500/40 text-[11px] text-rose-300">Wrong Answers / Correction</button>
-              <textarea rows="3" data-correction-st="${s.id}" data-correction-sub="${sub}" value="" class="correction-inp hidden w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-200" placeholder="Where the student went wrong, and the correct answer...">${(res?.subject_corrections || {})[sub] ?? ''}</textarea>
             </div>`).join('')}
           </div>
           <input type="text" id="ecom-${s.id}" value="${res?.teacher_comment || ''}" placeholder="Overall Class Teacher Comment..." class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
@@ -661,7 +662,7 @@
       let tot = 0, cnt = 0;
       inps.forEach(i => { if (i.value !== '') { tot += Number(i.value); cnt++; } });
       const avg = cnt ? +(tot / cnt).toFixed(1) : 0;
-      document.getElementById(`esum-${studentId}`).textContent = `Total: ${tot} | Avg: ${avg}% (${cnt ? perfLevel(avg) : '-'}) | ${cnt ? perfLevel(avg) : '-'}`;
+      document.getElementById(`esum-${studentId}`).textContent = `Total: ${tot} | Avg: ${avg}% (${cnt ? perfLevel(avg) : '-'})`;
     }
 
     async function saveExamResults(btn) {
@@ -670,20 +671,28 @@
         if (!examId) return;
         const sts = DB.students.filter(s => s.class_id === activeClassId);
         const results = sts.map(s => {
+          const previous = DB.examResults.find(r => r.exam_id === examId && r.student_id === s.id);
           const inps = [...document.querySelectorAll(`.m-inp[data-st="${s.id}"]`)];
           const comInps = [...document.querySelectorAll(`.sub-com-inp[data-com-st="${s.id}"]`)];
-          const marks = {};
-          const subject_comments = {};
-          const subject_corrections = {};
-          let tot = 0, cnt = 0;
-          inps.forEach(i => { if (i.value !== '') { marks[i.dataset.sub] = Number(i.value); tot += Number(i.value); cnt++; } });
-          comInps.forEach(c => { if (c.value.trim()) subject_comments[c.dataset.comSub] = c.value.trim(); });
-          document.querySelectorAll(`.correction-inp[data-correction-st="${s.id}"]`).forEach(c => { if (c.value.trim()) subject_corrections[c.dataset.correctionSub] = c.value.trim(); });
+          const marks = { ...(previous?.marks || {}) };
+          const subject_comments = { ...(previous?.subject_comments || {}) };
+          inps.forEach(i => {
+            if (i.value !== '') marks[i.dataset.sub] = Number(i.value);
+            else delete marks[i.dataset.sub];
+          });
+          comInps.forEach(c => {
+            if (c.value.trim()) subject_comments[c.dataset.comSub] = c.value.trim();
+            else delete subject_comments[c.dataset.comSub];
+          });
+          const markValues = Object.values(marks).map(Number).filter(Number.isFinite);
+          const tot = markValues.reduce((sum, mark) => sum + mark, 0);
+          const cnt = markValues.length;
           const avg = cnt ? +(tot / cnt).toFixed(1) : 0;
+          const overallComment = document.getElementById(`ecom-${s.id}`)?.value.trim() ?? previous?.teacher_comment ?? '';
           return {
-            exam_id: examId, student_id: s.id, marks, subject_comments, subject_corrections, total_marks: tot, average_marks: avg,
+            exam_id: examId, student_id: s.id, marks, subject_comments, total_marks: tot, average_marks: avg,
             performance_level: cnt ? perfLevel(avg) : 'BE',
-            teacher_comment: document.getElementById(`ecom-${s.id}`).value.trim()
+            teacher_comment: overallComment
           };
         });
         const ranked = [...results].sort((a, b) => b.total_marks - a.total_marks);
@@ -768,7 +777,7 @@
       const stu = DB.students.find(s => s.id === studentId);
       const payments = (DB.payments || []).filter(p => p.student_id === studentId && (!year || Number(p.academic_year) === Number(year)) && Number(p.reversed || 0) !== 1);
       let body = `<p>${stu?.full_name || ''} (${stu?.adm_no || ''})</p><table><thead><tr><th>Date / Time</th><th>Year</th><th>Term</th><th>Reason</th><th>Amount</th><th>Reference</th></tr></thead><tbody>`;
-      payments.forEach(p => { body += `<tr><td>${String(p.created_at || p.payment_date || '').replace('T',' ').slice(0,19)}</td><td>${p.academic_year}</td><td>${p.term}</td><td>${p.category === 'Other' ? (p.other_reason || 'Other') : p.category}</td><td>KES ${Number(p.amount).toLocaleString()}</td><td>${p.reference_code || '-'}</td></tr>`; });
+      payments.forEach(p => { body += `<tr><td>${String(p.created_at || p.payment_date || '').replace('T',' ').slice(0,19)}</td><td>${p.academic_year}</td><td>${p.category === 'Non-Fee Payment' ? 'Non-Fee Bill' : p.term}</td><td>${['Other', 'Non-Fee Payment'].includes(p.category) ? (p.other_reason || p.category) : p.category}</td><td>KES ${Number(p.amount).toLocaleString()}</td><td>${p.reference_code || '-'}</td></tr>`; });
       body += '</tbody></table>';
       openExamPrint(`Payment Receipts - ${stu?.adm_no || 'Student'}`, body);
     }
@@ -892,7 +901,7 @@
       students.forEach(s => {
         const excl = s.excluded_categories || {};
         const termBill = Object.entries(rates).reduce((sum,[cat,amt]) => excl[cat] ? sum : sum + Number(amt || 0),0);
-        const payments = (DB.payments || []).filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1);
+        const payments = (DB.payments || []).filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
         let paid = payments.reduce((sum,p) => sum + Number(p.amount || 0),0);
         let expected = termBill * 3;
         if (term !== 'ALL') {
@@ -929,7 +938,7 @@
         const balanceFor = s => {
           const excl = s.excluded_categories || {};
           const termBill = Object.entries(rates).reduce((sum,[k,v]) => excl[k] ? sum : sum + Number(v || 0),0);
-          const sp = (DB.payments || []).filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1);
+          const sp = (DB.payments || []).filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
           if (selectedTerm === 'ALL') {
             const paid = sp.reduce((sum,p) => sum + Number(p.amount || 0),0);
             return Math.max(0,(termBill*3)-paid);
@@ -944,7 +953,7 @@
       document.getElementById('cls-fee-rows').innerHTML = sts.length ? sts.map(s => {
         const excl = s.excluded_categories || {};
         const termBill = Object.entries(rates).reduce((sum, [k, v]) => excl[k] ? sum : sum + Number(v || 0), 0);
-        const sp = DB.payments.filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1);
+        const sp = DB.payments.filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
         const t1 = sp.filter(p => Number(p.term) === 1).reduce((a, b) => a + Number(b.amount || 0), 0);
         const t2 = sp.filter(p => Number(p.term) === 2).reduce((a, b) => a + Number(b.amount || 0), 0);
         const t3 = sp.filter(p => Number(p.term) === 3).reduce((a, b) => a + Number(b.amount || 0), 0);
