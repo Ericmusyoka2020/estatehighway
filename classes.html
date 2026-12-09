@@ -628,13 +628,18 @@
       const studentSearch = (document.getElementById('exam-student-search')?.value || '').trim().toLowerCase();
       sts = [...sts].sort((a,b) => (a.adm_no || '').localeCompare(b.adm_no || '', undefined, {numeric:true,sensitivity:'base'}));
       if (studentSearch) sts = sts.filter(s => `${s.full_name} ${s.adm_no}`.toLowerCase().includes(studentSearch));
-      const classSubjects = [...new Set(sts.flatMap(student => Array.isArray(student.subjects) ? student.subjects : []))];
-      const fallbackSubjects = classSubjects.length ? classSubjects : (DB.settings?.custom_subjects || []);
+      if (subjectFilter !== 'ALL') {
+        sts = sts.filter(student => Array.isArray(student.subjects) && student.subjects.includes(subjectFilter));
+      }
+      if (!sts.length) {
+        box.innerHTML = `<p class="text-xs text-slate-500">No students in this class are selected for ${subjectFilter === 'ALL' ? 'this exam' : subjectFilter}.</p>`;
+        return;
+      }
       box.innerHTML = sts.map(s => {
         const res = DB.examResults.find(r => r.exam_id === examId && r.student_id === s.id);
         const marks = res?.marks || {};
         const subComs = res?.subject_comments || {};
-        const selectedSubjects = Array.isArray(s.subjects) && s.subjects.length ? s.subjects : fallbackSubjects;
+        const selectedSubjects = Array.isArray(s.subjects) ? s.subjects : [];
         const subs = subjectFilter === 'ALL' ? selectedSubjects : selectedSubjects.filter(sub => sub === subjectFilter);
         return `<div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
           <div class="flex flex-wrap justify-between items-center gap-2">
