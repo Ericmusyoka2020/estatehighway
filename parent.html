@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -140,7 +141,8 @@
     };
 
     async function runButtonAction(btn, fn) {
-      if (!btn || btn.dataset.busy === '1') return await fn();
+      if (btn?.dataset.busy === '1') return;
+      if (!btn) return await fn();
       const orig = btn.innerHTML;
       btn.dataset.busy = '1';
       btn.disabled = true;
