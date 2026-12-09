@@ -165,6 +165,10 @@
           <button onclick="saveExamResults(this)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold">Save Marks & Subject Comments</button>
         </div>
         <div id="exam-sheet" class="space-y-4"></div>
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-white text-sm">Student Performance Across Exams</h3><div class="flex flex-wrap gap-2"><select id="trend-student" onchange="renderStudentTrends()" class="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"></select><button type="button" onclick="printStudentTrends()" class="px-3 py-2 rounded-lg bg-sky-600 text-xs text-white">Download Trend PDF</button></div></div>
+          <div id="student-trends" class="space-y-3"><p class="text-xs text-slate-500">Select a student to compare performance across exams.</p></div>
+        </div>
       </div>
 
       <div id="p-assignments" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -196,9 +200,9 @@
               <tr>
                 <th class="p-3">Student</th>
                 <th class="p-3">Parent Name, ID & Phone</th>
-                <th class="p-3 text-right" id="cls-fee-head-term1">Term 1</th>
-                <th class="p-3 text-right" id="cls-fee-head-term2">Term 2</th>
-                <th class="p-3 text-right" id="cls-fee-head-term3">Term 3</th>
+                <th class="p-3 text-right" id="cls-fee-head-term1">Term 1 Due / Paid / Balance</th>
+                <th class="p-3 text-right" id="cls-fee-head-term2">Term 2 Due / Paid / Balance</th>
+                <th class="p-3 text-right" id="cls-fee-head-term3">Term 3 Due / Paid / Balance</th>
                 <th class="p-3 text-right">Year Balance</th>
                 <th class="p-3">Payments</th>
               </tr>
@@ -351,6 +355,7 @@
 
     function renderAll() {
       renderAtt(); renderStudents(); renderExamsDropdown(); renderClassFees(); renderNotices(); renderAssignments();
+      renderStudentTrends();
       if (!document.getElementById('grade-rule-list').children.length) renderGradeRuleRows({A:75,B:65,C:50,D:40,E:0});
     }
 
@@ -484,7 +489,7 @@
     async function editSubject(oldName) {
       const newName = prompt(`Edit subject name`, oldName)?.trim();
       if (!newName || newName === oldName) return;
-      const res = await fetch(apiUrl('/api/class/subjects'), {
+      const res = await fetch(apiUrl(`/api/class/subjects/${activeClassId}`), {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ old_name: oldName, new_name: newName })
       });
@@ -494,8 +499,8 @@
     }
 
     async function removeSubject(name) {
-      if (!confirm(`Remove subject "${name}" from the system?`)) return;
-      const res = await fetch(apiUrl(`/api/class/subjects/${encodeURIComponent(name)}`), { method: 'DELETE' });
+      if (!confirm(`Remove "${name}" from this class only? Other classes will keep the subject.`)) return;
+      const res = await fetch(apiUrl(`/api/class/subjects/${activeClassId}/${encodeURIComponent(name)}`), { method: 'DELETE' });
       if (!res.ok) return toast('Failed to remove subject', true);
       toast('Subject removed');
       await initPublic();
@@ -662,6 +667,46 @@
       }).join('');
     }
 
+    function renderStudentTrends() {
+      const students = DB.students.filter(student => student.class_id === activeClassId)
+        .sort((a,b) => (a.adm_no || '').localeCompare(b.adm_no || '', undefined, { numeric: true, sensitivity: 'base' }));
+      const selector = document.getElementById('trend-student');
+      if (!selector) return;
+      const previous = selector.value;
+      selector.innerHTML = students.map(student => `<option value="${student.id}">${student.adm_no} - ${student.full_name}</option>`).join('');
+      if (students.some(student => student.id === previous)) selector.value = previous;
+      const student = students.find(item => item.id === selector.value);
+      const box = document.getElementById('student-trends');
+      if (!student) { box.innerHTML = '<p class="text-xs text-slate-500">No students in this class.</p>'; return; }
+      const history = DB.exams.filter(exam => exam.class_id === activeClassId).map(exam => ({
+        exam,
+        result: DB.examResults.find(result => result.exam_id === exam.id && result.student_id === student.id)
+      })).filter(item => item.result).sort((a,b) => Number(a.exam.academic_year || 0) - Number(b.exam.academic_year || 0) || Number(a.exam.term || 0) - Number(b.exam.term || 0) || String(a.exam.exam_date || '').localeCompare(String(b.exam.exam_date || '')));
+      if (!history.length) { box.innerHTML = '<p class="text-xs text-slate-500">No saved exam results for this student yet.</p>'; return; }
+      const lastTwo = history.slice(-2).map(item => Number(item.result.average_marks || 0));
+      const overallChange = lastTwo.length < 2 ? null : lastTwo[1] - lastTwo[0];
+      const trendLabel = value => value === null ? 'Not enough exams' : value > 0 ? `Improving (+${value.toFixed(1)}%)` : value < 0 ? `Dropping (${value.toFixed(1)}%)` : 'No change';
+      const subjects = [...new Set(history.flatMap(item => Object.keys(item.result.marks || {})))].sort((a,b) => a.localeCompare(b));
+      const subjectRows = subjects.map(subject => {
+        const values = history.map(item => ({ exam: item.exam, mark: item.result.marks?.[subject] })).filter(item => item.mark !== undefined && item.mark !== null).map(item => ({ ...item, mark: Number(item.mark) }));
+        const change = values.length < 2 ? null : values[values.length - 1].mark - values[values.length - 2].mark;
+        return `<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-t border-slate-800 py-2 text-xs"><b class="text-sky-300">${subject}</b><span class="text-slate-300">${values.map(item => `${item.exam.exam_name} (${item.exam.academic_year}): ${item.mark}%`).join(' • ')}</span><span class="${change === null ? 'text-slate-500' : change > 0 ? 'text-emerald-400' : change < 0 ? 'text-rose-400' : 'text-slate-400'}">${trendLabel(change)}</span></div>`;
+      }).join('');
+      box.innerHTML = `<p class="text-sm font-bold text-white">Overall average: <span class="text-emerald-300">${history.map(item => `${item.exam.exam_name} (${item.exam.academic_year}): ${Number(item.result.average_marks || 0).toFixed(1)}%`).join(' • ')}</span></p><p class="text-xs text-sky-300">Overall trend: ${trendLabel(overallChange)}</p><div>${subjectRows || '<p class="text-xs text-slate-500">No subject marks recorded.</p>'}</div>`;
+    }
+
+    function printStudentTrends() {
+      const studentId = document.getElementById('trend-student')?.value;
+      const student = DB.students.find(item => item.id === studentId);
+      if (!student) return toast('Select a student first', true);
+      const history = DB.exams.filter(exam => exam.class_id === activeClassId).map(exam => ({ exam, result: DB.examResults.find(result => result.exam_id === exam.id && result.student_id === student.id) })).filter(item => item.result);
+      const subjects = [...new Set(history.flatMap(item => Object.keys(item.result.marks || {})))];
+      let body = `<p>${student.full_name} (${student.adm_no})</p><table><thead><tr><th>Exam</th><th>Year</th><th>Average</th>${subjects.map(subject => `<th>${subject}</th>`).join('')}</tr></thead><tbody>`;
+      history.forEach(({exam,result}) => { body += `<tr><td>${exam.exam_name}</td><td>${exam.academic_year}</td><td>${Number(result.average_marks || 0).toFixed(1)}%</td>${subjects.map(subject => `<td>${result.marks?.[subject] ?? '-'}</td>`).join('')}</tr>`; });
+      body += '</tbody></table>';
+      openExamPrint(`Performance Trends - ${student.adm_no}`, body);
+    }
+
     function recalc(studentId) {
       const inps = [...document.querySelectorAll(`.m-inp[data-st="${studentId}"]`)];
       let tot = 0, cnt = 0;
@@ -700,7 +745,7 @@
             teacher_comment: overallComment
           };
         });
-        const ranked = [...results].sort((a, b) => b.total_marks - a.total_marks);
+        const ranked = [...results].sort((a, b) => b.average_marks - a.average_marks);
         ranked.forEach((r, index) => r.position = index + 1);
         const res = await fetch(apiUrl('/api/class/exam-results'), {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -797,12 +842,12 @@
       const examId = document.getElementById('ex-select').value;
       if (!examId) return toast('Select an exam', true);
       const exam = DB.exams.find(e => e.id === examId);
-      const rows = DB.examResults.filter(r => r.exam_id === examId).sort((a,b) => (b.total_marks || 0) - (a.total_marks || 0));
+      const rows = DB.examResults.filter(r => r.exam_id === examId).sort((a,b) => Number(b.average_marks || 0) - Number(a.average_marks || 0));
       const overall = rows.length ? rows.reduce((sum,r) => sum + Number(r.average_marks || 0),0) / rows.length : 0;
       let body = `<p><b>Class Mean:</b> ${overall.toFixed(1)}%</p><table><thead><tr><th>Position</th><th>Admission</th><th>Student</th><th>Total</th><th>Average</th><th>Grade</th><th>Remark</th></tr></thead><tbody>`;
       rows.forEach((r, i) => {
         const stu = DB.students.find(s => s.id === r.student_id);
-        body += `<tr><td>${i + 1}</td><td>${stu?.adm_no || ''}</td><td>${stu?.full_name || ''}</td><td>${r.total_marks}</td><td>${r.average_marks}%</td><td>${r.performance_level}</td><td>${r.teacher_comment || '-'}</td></tr>`;
+        body += `<tr><td>${r.position || i + 1}</td><td>${stu?.adm_no || ''}</td><td>${stu?.full_name || ''}</td><td>${r.total_marks}</td><td>${r.average_marks}%</td><td>${r.performance_level}</td><td>${r.teacher_comment || '-'}</td></tr>`;
       });
       body += '</tbody></table>';
       openExamPrint(`${exam?.exam_name || 'Exam'} — Exam Summary`, body);
@@ -901,7 +946,7 @@
       const cls = DB.classes.find(c => c.id === activeClassId);
       let students = DB.students.filter(s => s.class_id === activeClassId);
       if (studentId !== 'ALL') students = students.filter(s => s.id === studentId);
-      let body = `<p>Class: ${cls?.name || '-'} • Year: ${yr} • ${term === 'ALL' ? 'All Terms' : `Term ${term}`}</p><table><thead><tr><th>Admission</th><th>Student</th><th>Term Paid</th><th>Term / Annual Balance</th></tr></thead><tbody>`;
+      let body = `<p>Class: ${cls?.name || '-'} • Year: ${yr} • ${term === 'ALL' ? 'All Terms' : `Term ${term}`}</p><table><thead><tr><th>Admission</th><th>Student</th><th>Term Due</th><th>Term Paid</th><th>Term / Annual Balance</th></tr></thead><tbody>`;
       const rates = DB.settings?.term_fees || {};
       students.forEach(s => {
         const excl = s.excluded_categories || {};
@@ -914,7 +959,7 @@
           paid = payments.filter(p => Number(p.term) === termNumber).reduce((sum,p) => sum + Number(p.amount || 0),0);
           expected = termBill;
         }
-        body += `<tr><td>${s.adm_no}</td><td>${s.full_name}</td><td>KES ${paid.toLocaleString()}</td><td>KES ${Math.max(0,expected-paid).toLocaleString()}</td></tr>`;
+        body += `<tr><td>${s.adm_no}</td><td>${s.full_name}</td><td>KES ${expected.toLocaleString()}</td><td>KES ${paid.toLocaleString()}</td><td>KES ${Math.max(0,expected-paid).toLocaleString()}</td></tr>`;
       });
       body += '</tbody></table>';
       openExamPrint(`Fee Report - ${cls?.name || 'Class'}`, body);
@@ -963,14 +1008,14 @@
         const t2 = sp.filter(p => Number(p.term) === 2).reduce((a, b) => a + Number(b.amount || 0), 0);
         const t3 = sp.filter(p => Number(p.term) === 3).reduce((a, b) => a + Number(b.amount || 0), 0);
         const bal = Math.max(0, (termBill * 3) - (t1 + t2 + t3));
-        const displayedT1 = selectedTerm === 'ALL' || selectedTerm === '1' ? t1 : null;
-        const displayedT2 = selectedTerm === 'ALL' || selectedTerm === '2' ? t2 : null;
-        const displayedT3 = selectedTerm === 'ALL' || selectedTerm === '3' ? t3 : null;
+        const term1Balance = Math.max(0, termBill - t1);
+        const term2Balance = Math.max(0, termBill - t2);
+        const term3Balance = Math.max(0, termBill - t3);
         const displayedBalance = selectedTerm === 'ALL' ? bal : Math.max(0, termBill - (selectedTerm === '1' ? t1 : selectedTerm === '2' ? t2 : t3));
         return `<tr>
           <td class="p-3 font-semibold text-white">${s.full_name} (${s.adm_no})</td>
           <td class="p-3 text-slate-300">${s.guardian_name} • ID: ${s.guardian_id_no} • ${s.guardian_phone}</td>
-          ${selectedTerm === 'ALL' ? `<td class="p-3 text-right text-emerald-300">${t1.toLocaleString()}</td><td class="p-3 text-right text-emerald-300">${t2.toLocaleString()}</td><td class="p-3 text-right text-emerald-300">${t3.toLocaleString()}</td>` : `<td colspan="3" class="p-3 text-right text-emerald-300">Term ${selectedTerm}: ${displayedT1 ?? displayedT2 ?? displayedT3 ?? 0} paid</td>`}
+          ${selectedTerm === 'ALL' ? `<td class="p-3 text-right text-xs">Due ${termBill.toLocaleString()}<br><span class="text-emerald-300">Paid ${t1.toLocaleString()}</span><br><span class="${term1Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term1Balance.toLocaleString()}</span></td><td class="p-3 text-right text-xs">Due ${termBill.toLocaleString()}<br><span class="text-emerald-300">Paid ${t2.toLocaleString()}</span><br><span class="${term2Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term2Balance.toLocaleString()}</span></td><td class="p-3 text-right text-xs">Due ${termBill.toLocaleString()}<br><span class="text-emerald-300">Paid ${t3.toLocaleString()}</span><br><span class="${term3Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term3Balance.toLocaleString()}</span></td>` : `<td colspan="3" class="p-3 text-right text-xs">Term ${selectedTerm} Due ${termBill.toLocaleString()} • Paid ${selectedTerm === '1' ? t1.toLocaleString() : selectedTerm === '2' ? t2.toLocaleString() : t3.toLocaleString()} • Balance ${displayedBalance.toLocaleString()}</td>`}
           <td class="p-3 text-right font-bold ${displayedBalance > 0 ? 'text-amber-400' : 'text-emerald-400'}">KES ${displayedBalance.toLocaleString()}</td>
           <td class="p-3"><button type="button" onclick="printStudentPaymentHistory('${s.id}',${yr})" class="px-2 py-1 rounded-lg bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs">Download Receipts</button></td>
         </tr>`;
