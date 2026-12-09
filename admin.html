@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Admin Portal — Estate High School</title>
+  <title>Admin Portal — StackCrafts Studio School System</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
@@ -12,7 +12,7 @@
     <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="font-bold text-white text-sm sm:text-lg">Admin Portal</h1>
-        <p id="school-sub" class="text-xs text-emerald-400">Estate High School • Multi-Year Oversight</p>
+        <p id="school-sub" class="text-xs text-emerald-400">StackCrafts Studio School System • Multi-Year Oversight</p>
       </div>
       <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
         <button id="btn-logout" onclick="logout(this)" class="hidden px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-600/20 border border-rose-500/40 disabled:opacity-60 text-rose-300">Logout</button>
@@ -24,7 +24,7 @@
 
   <main class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-6 flex-1">
     <section id="login-box" class="max-w-md mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 mt-6">
-      <h2 class="text-lg sm:text-xl font-bold text-white mb-1">Estate High School — Admin Sign In</h2>
+      <h2 class="text-lg sm:text-xl font-bold text-white mb-1">StackCrafts Studio School System — Admin Sign In</h2>
       <p class="text-xs text-slate-400 mb-4">Username <code class="text-emerald-400">admin</code>, Password <code class="text-emerald-400">main</code></p>
       <form onsubmit="handleAdminLogin(event)" class="space-y-3">
         <input id="adm-user" type="text" required placeholder="Username (admin)" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
@@ -40,6 +40,7 @@
           <button onclick="showTab('attendance')" id="t-attendance" class="tab-btn px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300">Attendance & Absentees</button>
           <button onclick="showTab('graduation')" id="t-graduation" class="tab-btn px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300">New Academic Year</button>
           <button onclick="showTab('classes')" id="t-classes" class="tab-btn px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300">Grades & Passwords</button>
+          <button onclick="showTab('nonfees')" id="t-nonfees" class="tab-btn px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300">Non-Fee Payments</button>
           <button onclick="showTab('audits')" id="t-audits" class="tab-btn px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300">Clerks Alerts & Notices</button>
         </div>
         <div class="flex items-center gap-2 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-xs self-start sm:self-auto">
@@ -101,16 +102,19 @@
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <input id="att-date" type="date" onchange="renderAttendance()" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
             <select id="att-class" onchange="renderAttendance()" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"></select>
+            <input id="att-student-search" type="search" oninput="renderAttendance()" placeholder="Search name or admission no." class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
             <select id="att-sort" onchange="renderAttendance()" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sky-300">
               <option value="name_asc">Sort: Grade/Class (A–Z)</option>
               <option value="present_desc">Sort: Highest Present</option>
               <option value="absent_desc">Sort: Most Absent</option>
             </select>
+            <button type="button" onclick="printAttendanceExceptions()" class="px-3 py-2 rounded-lg bg-rose-600 text-white">Download Late/Absent PDF</button>
           </div>
         </div>
-        <div id="att-kpis" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+        <div id="att-kpis" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div id="att-class-list" class="space-y-3"></div>
+          <div class="space-y-4">
           <div class="overflow-x-auto border border-slate-800 rounded-xl">
             <table class="w-full text-left text-xs min-w-[500px]">
               <thead class="bg-slate-950 text-rose-300 border-b border-slate-800">
@@ -124,6 +128,14 @@
               </thead>
               <tbody id="absent-rows" class="divide-y divide-slate-800"></tbody>
             </table>
+          </div>
+          <div class="overflow-x-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-left text-xs min-w-[500px]">
+              <thead class="bg-slate-950 text-amber-300 border-b border-slate-800"><tr><th class="p-3">Late Student</th><th class="p-3">Grade/Class</th><th class="p-3">Admission</th><th class="p-3">Late Count</th></tr></thead>
+              <tbody id="late-rows" class="divide-y divide-slate-800"></tbody>
+            </table>
+          </div>
+          <div id="attendance-search-counts" class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs"></div>
           </div>
         </div>
       </div>
@@ -181,6 +193,12 @@
         </div>
       </div>
 
+      <div id="p-nonfees" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap justify-between gap-2"><div><h2 class="font-bold text-white text-base">All Non-Fee Payments</h2><p class="text-xs text-slate-400">Damage, lost items/books, and other school charges.</p></div><button type="button" onclick="printAdminNonFees()" class="px-3 py-2 rounded-lg bg-amber-600 text-white text-xs">Download PDF</button></div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2"><input id="nonfee-search" type="search" oninput="renderAdminNonFees()" placeholder="Search name or admission no." class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" /><select id="nonfee-class" onchange="renderAdminNonFees()" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"><option value="ALL">All Classes</option></select><select id="nonfee-status" onchange="renderAdminNonFees()" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"><option value="ALL">All Statuses</option><option value="UNCLEARED">Not Cleared</option><option value="CLEARED">Cleared</option></select></div>
+        <div id="admin-nonfees-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+      </div>
+
       <!-- 5. CLERKS CHANGE NOTIFICATIONS & ANNOUNCEMENTS -->
       <div id="p-audits" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
@@ -209,12 +227,31 @@
   </main>
 
   <footer class="border-t border-slate-800 bg-slate-900/70 py-4 px-4 text-center text-xs text-slate-400">
-    Powered by StackCrafts Studio
+    <a href="https://stackcrafts.com" target="_blank" rel="noopener noreferrer" class="hover:text-sky-300">Powered by StackCrafts Studio</a>
   </footer>
 
   <script>
-    const API_BASE = 'https://estatehighway.onrender.com';
+    const API_BASE = 'https://school-system-backend-lko5.onrender.com';
     const apiUrl = p => `${API_BASE}${p}`;
+
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      try {
+        const response = await nativeFetch(input, init);
+        if ((init.method || 'GET').toUpperCase() !== 'GET') {
+          if (response.ok) toast('Update successful');
+          else {
+            let message = `Update failed (HTTP ${response.status})`;
+            try { const body = await response.clone().json(); if (body.error) message = body.error; } catch {}
+            toast(message, true);
+          }
+        }
+        return response;
+      } catch (error) {
+        toast(`Network error: could not reach the backend at ${API_BASE}`, true);
+        throw error;
+      }
+    };
 
     async function runButtonAction(btn, fn) {
       if (!btn || btn.dataset.busy === '1') return await fn();
@@ -236,7 +273,7 @@
       await runButtonAction(btn, fn);
     }
 
-    let DB = { settings: null, classes: [], students: [], attendance: [], payments: [], announcements: [] };
+    let DB = { settings: null, classes: [], students: [], attendance: [], payments: [], announcements: [], otherPayments: [] };
     const today = () => new Date().toISOString().split('T')[0];
 
     function toast(msg, err = false) {
@@ -289,7 +326,7 @@
       yrSel.value = prevYr && years.includes(Number(prevYr)) ? prevYr : String(curYr);
       document.getElementById('grad-year').value = Number(curYr) + 1;
 
-      const schoolName = DB.settings?.school_name || 'Estate High School';
+      const schoolName = DB.settings?.school_name || 'StackCrafts Studio School System';
       document.title = `Admin Portal — ${schoolName}`;
       document.getElementById('school-sub').textContent = `${schoolName} • Active Year ${curYr}`;
       document.getElementById('set-school-name').value = schoolName;
@@ -298,6 +335,7 @@
       const clsOpts = `<option value="ALL">All Grades/Classes</option>` + DB.classes.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
       document.getElementById('att-class').innerHTML = clsOpts;
       document.getElementById('fee-class-filter').innerHTML = clsOpts;
+      document.getElementById('nonfee-class').innerHTML = clsOpts;
       renderAll();
     }
 
@@ -307,10 +345,11 @@
       renderGraduationPreview();
       renderClassesManager();
       renderAuditsAndAnnouncements();
+      renderAdminNonFees();
     }
 
     function showTab(tab) {
-      ['fees', 'attendance', 'graduation', 'classes', 'audits'].forEach(t => {
+      ['fees', 'attendance', 'graduation', 'classes', 'nonfees', 'audits'].forEach(t => {
         document.getElementById(`p-${t}`).classList.toggle('hidden', t !== tab);
         document.getElementById(`t-${t}`).className = t === tab
           ? 'tab-btn px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white'
@@ -392,11 +431,14 @@
       const dayAtt = DB.attendance.filter(a => a.attendance_date === d && (clsFilter === 'ALL' || a.class_id === clsFilter));
       const present = dayAtt.filter(a => a.status === 'Present').length;
       const absent = dayAtt.filter(a => a.status === 'Absent');
+      const late = dayAtt.filter(a => a.status === 'Late');
+      const search = (document.getElementById('att-student-search')?.value || '').trim().toLowerCase();
 
       document.getElementById('att-kpis').innerHTML = `
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Enrolled Scope</p><p class="text-lg font-bold text-white">${students.length}</p></div>
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Present (${d})</p><p class="text-lg font-bold text-emerald-400">${present}</p></div>
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Absent (${d})</p><p class="text-lg font-bold text-rose-400">${absent.length}</p></div>
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Late (${d})</p><p class="text-lg font-bold text-amber-400">${late.length}</p></div>
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Marked Records</p><p class="text-lg font-bold text-sky-400">${dayAtt.length}</p></div>
       `;
 
@@ -422,7 +464,9 @@
         </div>`;
       }).join('');
 
-      document.getElementById('absent-rows').innerHTML = absent.length ? absent.map(a => {
+      let absentRows = absent;
+      if (search) absentRows = absentRows.filter(a => { const st = DB.students.find(s => s.id === a.student_id); return `${st?.full_name || ''} ${st?.adm_no || ''}`.toLowerCase().includes(search); });
+      document.getElementById('absent-rows').innerHTML = absentRows.length ? absentRows.map(a => {
         const st = DB.students.find(s => s.id === a.student_id);
         const cls = DB.classes.find(c => c.id === a.class_id);
         return `<tr>
@@ -433,6 +477,85 @@
           <td class="p-3 text-emerald-300">${st?.guardian_phone || '-'}</td>
         </tr>`;
       }).join('') : `<tr><td colspan="5" class="p-4 text-center text-slate-500">No absent students recorded on ${d}.</td></tr>`;
+
+      let lateRows = late;
+      if (search) lateRows = lateRows.filter(a => { const st = DB.students.find(s => s.id === a.student_id); return `${st?.full_name || ''} ${st?.adm_no || ''}`.toLowerCase().includes(search); });
+      document.getElementById('late-rows').innerHTML = lateRows.length ? lateRows.map(a => {
+        const st = DB.students.find(s => s.id === a.student_id);
+        const cls = DB.classes.find(c => c.id === a.class_id);
+        const lateCount = DB.attendance.filter(r => r.student_id === a.student_id && r.status === 'Late').length;
+        return `<tr><td class="p-3 font-semibold text-white">${st?.full_name || '-'}</td><td class="p-3 text-slate-300">${cls?.name || '-'}</td><td class="p-3 font-mono text-sky-300">${st?.adm_no || '-'}</td><td class="p-3 text-amber-300 font-bold">${lateCount}</td></tr>`;
+      }).join('') : `<tr><td colspan="4" class="p-4 text-center text-slate-500">No late students recorded on ${d}.</td></tr>`;
+
+      const countMatches = search ? students.filter(st => `${st.full_name} ${st.adm_no}`.toLowerCase().includes(search)).map(st => {
+        const lateCount = DB.attendance.filter(r => r.student_id === st.id && r.status === 'Late').length;
+        const absentCount = DB.attendance.filter(r => r.student_id === st.id && r.status === 'Absent').length;
+        return `<span class="text-white font-semibold">${st.full_name}</span> (${st.adm_no}) — <span class="text-amber-300">Late ${lateCount}</span> • <span class="text-rose-300">Absent ${absentCount}</span>`;
+      }).join('<br>') : 'Search by student name or admission number to show total Late and Absent occurrences.';
+      document.getElementById('attendance-search-counts').innerHTML = countMatches;
+    }
+
+    function openPrintDocument(title, body) {
+      const win = window.open('', '_blank');
+      if (!win) return toast('Allow pop-ups to print or download the PDF', true);
+      win.document.write(`<!DOCTYPE html><html><head><title>${title}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #777;padding:6px;text-align:left}@media print{button{display:none}}</style></head><body><button onclick="window.print()">Print / Save as PDF</button><h1>${title}</h1>${body}</body></html>`);
+      win.document.close();
+    }
+
+    function printAttendanceExceptions() {
+      const d = document.getElementById('att-date').value || today();
+      const clsFilter = document.getElementById('att-class').value;
+      const search = (document.getElementById('att-student-search')?.value || '').trim().toLowerCase();
+      let records = DB.attendance.filter(a => a.attendance_date === d && ['Late','Absent'].includes(a.status) && (clsFilter === 'ALL' || a.class_id === clsFilter));
+      if (search) records = records.filter(a => { const st = DB.students.find(s => s.id === a.student_id); return `${st?.full_name || ''} ${st?.adm_no || ''}`.toLowerCase().includes(search); });
+      let body = `<p>Date: ${d}</p><table><thead><tr><th>Status</th><th>Admission</th><th>Student</th><th>Grade/Class</th><th>Total Late</th><th>Total Absent</th></tr></thead><tbody>`;
+      records.forEach(a => {
+        const st = DB.students.find(s => s.id === a.student_id);
+        const cls = DB.classes.find(c => c.id === a.class_id);
+        const lateCount = DB.attendance.filter(r => r.student_id === a.student_id && r.status === 'Late').length;
+        const absentCount = DB.attendance.filter(r => r.student_id === a.student_id && r.status === 'Absent').length;
+        body += `<tr><td>${a.status}</td><td>${st?.adm_no || '-'}</td><td>${st?.full_name || '-'}</td><td>${cls?.name || '-'}</td><td>${lateCount}</td><td>${absentCount}</td></tr>`;
+      });
+      body += '</tbody></table>';
+      openPrintDocument(`Late and Absent Attendance - ${d}`, body);
+    }
+
+    function getFilteredAdminNonFees() {
+      const searchLower = (document.getElementById('nonfee-search')?.value || '').trim().toLowerCase();
+      const classId = document.getElementById('nonfee-class')?.value || 'ALL';
+      const status = document.getElementById('nonfee-status')?.value || 'ALL';
+      return (DB.otherPayments || []).filter(p => {
+        if (classId !== 'ALL' && p.class_id !== classId) return false;
+        const stu = DB.students.find(s => s.id === p.student_id);
+        if (searchLower && !`${stu?.full_name || ''} ${stu?.adm_no || ''}`.toLowerCase().includes(searchLower)) return false;
+        const cleared = Number(p.balance || 0) <= 0;
+        if (status === 'CLEARED' && !cleared) return false;
+        if (status === 'UNCLEARED' && cleared) return false;
+        return true;
+      });
+    }
+
+    function renderAdminNonFees() {
+      const list = getFilteredAdminNonFees();
+      document.getElementById('admin-nonfees-list').innerHTML = list.length ? list.map(p => {
+        const stu = DB.students.find(s => s.id === p.student_id);
+        const cls = DB.classes.find(c => c.id === p.class_id);
+        const cleared = Number(p.balance || 0) <= 0;
+        return `<div class="bg-slate-950 border ${cleared ? 'border-emerald-700/50' : 'border-amber-700/50'} rounded-xl p-3 text-xs"><p class="font-bold text-white">${stu?.full_name || 'Unknown'} (${stu?.adm_no || '-'}) • ${cls?.name || '-'}</p><p class="text-slate-300 mt-1">Year ${p.academic_year || '-'} • ${p.category}: ${p.reason}</p><p class="text-slate-400">Amount: KES ${Number(p.amount).toLocaleString()} • Balance: KES ${Number(p.balance).toLocaleString()}</p><p class="${cleared ? 'text-emerald-400' : 'text-amber-400'}">${cleared ? 'Cleared' : 'Not Cleared'}</p></div>`;
+      }).join('') : '<p class="text-xs text-slate-500">No non-fee payments match the filter.</p>';
+    }
+
+    function printAdminNonFees() {
+      const list = getFilteredAdminNonFees();
+      let body = '<table><thead><tr><th>Year</th><th>Admission</th><th>Student</th><th>Class</th><th>Reason</th><th>Amount</th><th>Balance</th><th>Status</th></tr></thead><tbody>';
+      list.forEach(p => {
+        const stu = DB.students.find(s => s.id === p.student_id);
+        const cls = DB.classes.find(c => c.id === p.class_id);
+        const cleared = Number(p.balance || 0) <= 0;
+        body += `<tr><td>${p.academic_year || '-'}</td><td>${stu?.adm_no || '-'}</td><td>${stu?.full_name || '-'}</td><td>${cls?.name || '-'}</td><td>${p.category}: ${p.reason}</td><td>KES ${Number(p.amount).toLocaleString()}</td><td>KES ${Number(p.balance).toLocaleString()}</td><td>${cleared ? 'Cleared' : 'Not Cleared'}</td></tr>`;
+      });
+      body += '</tbody></table>';
+      openPrintDocument('Admin - Non-Fee Payments', body);
     }
 
     async function graduateAllStudents(e) {
