@@ -410,7 +410,7 @@
       document.getElementById('fee-rows').innerHTML = pays.length ? pays.map(p => {
         const st = DB.students.find(s => s.id === p.student_id);
         const cls = DB.classes.find(c => c.id === p.class_id);
-        const reason = p.category === 'Other' && p.other_reason ? `Other (${p.other_reason})` : p.category;
+        const reason = ['Other', 'Non-Fee Payment'].includes(p.category) && p.other_reason ? `${p.category} (${p.other_reason})` : p.category;
         return `<tr>
           <td class="p-3 text-slate-400">${p.payment_date}</td>
           <td class="p-3 font-semibold text-white">${st ? `${st.full_name} (${st.adm_no})` : '-'}</td>
