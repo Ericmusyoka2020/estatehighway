@@ -242,8 +242,7 @@
       try {
         const response = await nativeFetch(input, init);
         if ((init.method || 'GET').toUpperCase() !== 'GET') {
-          if (response.ok) toast('Update successful');
-          else {
+          if (!response.ok) {
             let message = `Update failed (HTTP ${response.status})`;
             try { const body = await response.clone().json(); if (body.error) message = body.error; } catch {}
             toast(message, true);
@@ -257,7 +256,8 @@
     };
 
     async function runButtonAction(btn, fn) {
-      if (!btn || btn.dataset.busy === '1') return await fn();
+      if (btn?.dataset.busy === '1') return;
+      if (!btn) return await fn();
       const orig = btn.innerHTML;
       btn.dataset.busy = '1';
       btn.disabled = true;
