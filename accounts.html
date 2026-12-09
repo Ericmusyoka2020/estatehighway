@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -144,6 +143,7 @@
         <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5">
           <h3 class="font-bold text-white text-base mb-1">Students, Parent Contacts, Exclusions & Itemized Reminders</h3>
           <p class="text-xs text-slate-400 mb-4">Click any item pill to mark <span class="text-rose-400 font-semibold">Not Included</span>. Fee reminders automatically list exact balances per item (Lunch, Transport, etc.) and total paid.</p>
+          <input id="clerk-student-search" type="search" oninput="renderClerks()" placeholder="Search student by name or admission number" class="w-full sm:max-w-sm px-3 py-2 mb-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" />
           <div id="clerk-students" class="space-y-4"></div>
         </div>
       </div>
@@ -323,7 +323,7 @@
     function getYearBreakdown(stu, yr) {
       const rates = DB.settings?.term_fees || {};
       const excl = stu.excluded_categories || {};
-      const pays = DB.payments.filter(p => p.student_id === stu.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1);
+      const pays = DB.payments.filter(p => p.student_id === stu.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
 
       let annualExpected = 0;
       let annualPaid = pays.reduce((s, p) => s + Number(p.amount), 0);
@@ -376,6 +376,8 @@
       if (sort === 'balance-desc') list = [...list].sort((a,b) => getYearBreakdown(b,yr).totalBalance - getYearBreakdown(a,yr).totalBalance);
       if (sort === 'balance-asc') list = [...list].sort((a,b) => getYearBreakdown(a,yr).totalBalance - getYearBreakdown(b,yr).totalBalance);
       const toggleableCats = Object.keys(DB.settings?.term_fees || {}).filter(k => k !== 'Tuition/MD');
+      const search = (document.getElementById('clerk-student-search')?.value || '').trim().toLowerCase();
+      const visibleStudents = search ? list.filter(student => `${student.full_name} ${student.adm_no}`.toLowerCase().includes(search)) : list;
 
       document.getElementById('pay-student').innerHTML = '<option value="">Select a searched student</option>';
       document.getElementById('op-student').innerHTML = list.map(s => `<option value="${s.id}">${s.adm_no} — ${s.full_name}</option>`).join('');
@@ -383,15 +385,16 @@
       filterPaymentStudents();
       renderRecentPayments();
 
-      document.getElementById('clerk-students').innerHTML = list.map(stu => {
+      document.getElementById('clerk-students').innerHTML = visibleStudents.map(stu => {
         const cls = DB.classes.find(c => c.id === stu.class_id);
         const { annualExpected, annualPaid, totalBalance, itemBalances, pays, excl } = getYearBreakdown(stu, yr);
         const termExpected = Math.round(annualExpected / 3);
 
         const terms = [1, 2, 3].map(t => {
           const tp = pays.filter(p => Number(p.term) === t).reduce((s, p) => s + Number(p.amount), 0);
+          const termBalance = Math.max(0, termExpected - tp);
           return `<div class="bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs">
-            <span class="text-slate-400">Term ${t}:</span> <b class="text-emerald-400">${tp.toLocaleString()}</b> / ${termExpected.toLocaleString()}
+            <span class="text-slate-400">Term ${t}:</span> <b class="text-emerald-400">Paid ${tp.toLocaleString()}</b> / Due ${termExpected.toLocaleString()} • <b class="${termBalance ? 'text-amber-300' : 'text-emerald-300'}">Balance ${termBalance.toLocaleString()}</b>
           </div>`;
         }).join('');
 
@@ -470,8 +473,9 @@
       if (!payment) return;
       const stu = DB.students.find(s => s.id === payment.student_id);
       const cls = DB.classes.find(c => c.id === payment.class_id);
-      const reason = payment.category === 'Other' ? (payment.other_reason || 'Other') : payment.category;
-      const body = `<table><tbody><tr><th>Student</th><td>${stu?.full_name || '-'} (${stu?.adm_no || '-'})</td></tr><tr><th>Class</th><td>${cls?.name || '-'}</td></tr><tr><th>Academic Year / Term</th><td>${payment.academic_year} / Term ${payment.term}</td></tr><tr><th>Payment Reason</th><td>${reason}</td></tr><tr><th>Amount</th><td>KES ${Number(payment.amount).toLocaleString()}</td></tr><tr><th>Payment Date</th><td>${payment.payment_date || '-'}</td></tr><tr><th>Recorded Date / Time</th><td>${String(payment.created_at || '').replace('T', ' ').slice(0,19)}</td></tr><tr><th>Reference</th><td>${payment.reference_code || '-'}</td></tr></tbody></table>`;
+      const reason = ['Other', 'Non-Fee Payment'].includes(payment.category) ? (payment.other_reason || payment.category) : payment.category;
+      const termLabel = payment.category === 'Non-Fee Payment' ? 'Non-Fee Bill' : `Term ${payment.term}`;
+      const body = `<table><tbody><tr><th>Student</th><td>${stu?.full_name || '-'} (${stu?.adm_no || '-'})</td></tr><tr><th>Class</th><td>${cls?.name || '-'}</td></tr><tr><th>Academic Year / Term</th><td>${payment.academic_year} / ${termLabel}</td></tr><tr><th>Payment Reason</th><td>${reason}</td></tr><tr><th>Amount</th><td>KES ${Number(payment.amount).toLocaleString()}</td></tr><tr><th>Payment Date</th><td>${payment.payment_date || '-'}</td></tr><tr><th>Recorded Date / Time</th><td>${String(payment.created_at || '').replace('T', ' ').slice(0,19)}</td></tr><tr><th>Reference</th><td>${payment.reference_code || '-'}</td></tr></tbody></table>`;
       openPrintDocument(`Payment Receipt - ${stu?.adm_no || 'Student'}`, body);
     }
 
@@ -480,11 +484,12 @@
       const list = (DB.payments || []).filter(p => fc === 'ALL' || p.class_id === fc).slice(0, 12);
       document.getElementById('recent-payment-list').innerHTML = list.length ? list.map(p => {
         const stu = DB.students.find(s => s.id === p.student_id);
-        const reason = p.category === 'Other' ? (p.other_reason || 'Other') : p.category;
+        const reason = ['Other', 'Non-Fee Payment'].includes(p.category) ? (p.other_reason || p.category) : p.category;
+        const hoursRemaining = p.created_at ? Math.max(0, 72 - (Date.now() - new Date(p.created_at).getTime()) / 3600000) : 0;
         return `<div class="bg-slate-950 border ${Number(p.reversed) ? 'border-rose-700/50' : 'border-slate-800'} rounded-lg p-2 text-[11px]">
           <p class="text-white font-semibold">${stu?.full_name || 'Student'} (${stu?.adm_no || '-'})</p>
           <p class="text-slate-400">${reason} • KES ${Number(p.amount).toLocaleString()} • ${p.payment_date || ''} • ${String(p.created_at || '').replace('T',' ').slice(0,16)}</p>
-          ${Number(p.reversed) ? `<p class="text-rose-300">Reversed: ${p.reversal_reason || '-'}</p>` : `<div class="flex gap-2 mt-1"><button type="button" onclick="printRecordedPayment('${p.id}')" class="text-sky-300">Download Receipt</button><button type="button" onclick="reversePayment(this,'${p.id}')" class="text-rose-300">Reverse</button></div>`}
+          ${Number(p.reversed) ? `<p class="text-rose-300">Reversed: ${p.reversal_reason || '-'}</p>` : `<div class="flex flex-wrap gap-2 mt-1"><button type="button" onclick="printRecordedPayment('${p.id}')" class="text-sky-300">Download Receipt</button>${hoursRemaining > 0 ? `<button type="button" onclick="reversePayment(this,'${p.id}')" class="text-rose-300">Reverse</button><span class="text-amber-300">Reversal expires in ${hoursRemaining.toFixed(1)} hours</span>` : '<span class="text-slate-500">Reversal window expired</span>'}</div>`}
         </div>`;
       }).join('') : '<p class="text-xs text-slate-500">No recent payments.</p>';
     }
@@ -501,7 +506,8 @@
           method: 'PATCH', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ reversal_reason: reason, reversed_by: 'Clerks Office' })
         });
-        if (!res.ok) return toast('Failed to reverse payment', true);
+        const data = await res.json();
+        if (!res.ok) return toast(data.error || 'Failed to reverse payment', true);
         toast('Payment reversed and Admin notified');
         await loadState();
       });
@@ -587,12 +593,15 @@
         if (!amountText) return;
         const amount = Number(amountText);
         if (!(amount > 0) || amount > Number(p.balance)) return toast('Enter a valid amount not above the balance', true);
+        const reference_code = prompt('Receipt / reference code (optional):', '') || '';
         const res = await fetch(apiUrl(`/api/clerks/other-payments/${id}/pay`), {
           method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ amount, payment_date: new Date().toISOString() })
+          body: JSON.stringify({ amount, payment_date: new Date().toISOString(), academic_year: p.academic_year, term: Number(document.getElementById('pay-term').value || 0), reference_code })
         });
-        if (!res.ok) return toast('Failed to record clearing payment', true);
+        const data = await res.json();
+        if (!res.ok) return toast(data.error || 'Failed to record clearing payment', true);
         toast('Clearing payment recorded');
+        printSinglePaymentReceipt(data.payment);
         await loadState();
       });
     }
@@ -610,7 +619,7 @@
       let body = '<table><thead><tr><th>Date / Time</th><th>Year</th><th>Admission</th><th>Student</th><th>Term</th><th>Reason</th><th>Amount</th><th>Reference</th></tr></thead><tbody>';
       for (const stu of students) {
         const pays = DB.payments.filter(p => p.student_id === stu.id);
-        for (const p of pays) body += `<tr><td>${String(p.created_at || p.payment_date || '').replace('T', ' ')}</td><td>${p.academic_year}</td><td>${stu.adm_no}</td><td>${stu.full_name}</td><td>${p.term}</td><td>${p.category === 'Other' ? p.other_reason : p.category}</td><td>KES ${Number(p.amount).toLocaleString()}</td><td>${p.reference_code || '-'}</td></tr>`;
+        for (const p of pays) body += `<tr><td>${String(p.created_at || p.payment_date || '').replace('T', ' ')}</td><td>${p.academic_year}</td><td>${stu.adm_no}</td><td>${stu.full_name}</td><td>${p.category === 'Non-Fee Payment' ? 'Non-Fee Bill' : p.term}</td><td>${['Other', 'Non-Fee Payment'].includes(p.category) ? p.other_reason : p.category}</td><td>KES ${Number(p.amount).toLocaleString()}</td><td>${p.reference_code || '-'}</td></tr>`;
       }
       body += '</tbody></table>';
       openPrintDocument('All-Years Fee Payment Receipts', body);
