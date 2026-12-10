@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -118,7 +117,7 @@
   </footer>
 
   <script>
-    const API_BASE = 'https://school-system-backend-lko5.onrender.com';
+    const API_BASE = 'http://localhost:3000';
     const apiUrl = p => `${API_BASE}${p}`;
 
     const nativeFetch = window.fetch.bind(window);
@@ -262,16 +261,17 @@
       const rates = DB.settings?.term_fees || {};
       const excl = stu.excluded_categories || {};
       const pays = DB.payments.filter(p => p.student_id === stu.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
-      const termExpected = Object.entries(rates).reduce((s, [k, v]) => excl[k] ? s : s + Number(v || 0), 0);
-      const annualExpected = termExpected * 3;
+      const baseTermExpected = Object.entries(rates).reduce((s, [k, v]) => excl[k] ? s : s + Number(v || 0), 0);
+      const termDues = [1, 2, 3].map(term => Number((DB.studentTermFees || []).find(item => item.student_id === stu.id && Number(item.academic_year) === yr && Number(item.term) === term)?.due_amount ?? baseTermExpected));
+      const annualExpected = termDues.reduce((sum, due) => sum + due, 0);
       const annualPaid = pays.reduce((s, p) => s + Number(p.amount), 0);
-      const annualBalance = Math.max(0, annualExpected - annualPaid);
+      const annualBalance = termDues.reduce((sum, due, index) => sum + Math.max(0, due - pays.filter(payment => Number(payment.term) === index + 1).reduce((paid, payment) => paid + Number(payment.amount || 0), 0)), 0);
 
       document.getElementById('stu-fee-kpis').innerHTML = `
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <p class="text-xs text-slate-400">Total Amount Child Should Pay (${yr})</p>
           <p class="text-xl font-bold text-white mt-1">KES ${annualExpected.toLocaleString()}</p>
-          <p class="text-[11px] text-slate-500 mt-0.5">KES ${termExpected.toLocaleString()} per term × 3 terms</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">Term dues: ${termDues.map((due, index) => `T${index + 1} KES ${due.toLocaleString()}`).join(' • ')}</p>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <p class="text-xs text-slate-400">Total Amount Paid (${yr})</p>
@@ -306,7 +306,7 @@
       document.getElementById('stu-att-list').innerHTML = atts.length ? atts.map(a => `
         <div class="px-3 py-2 flex justify-between bg-slate-950">
           <span class="text-slate-300">${a.attendance_date}</span>
-          <span class="font-bold ${a.status === 'Present' ? 'text-emerald-400' : a.status === 'Late' ? 'text-amber-400' : 'text-rose-400'}">${a.status}</span>
+          <span class="font-bold ${a.status === 'Present' ? 'text-emerald-400' : 'text-rose-400'}">${a.status === 'Present' ? 'Present' : 'Absent'}</span>
         </div>
       `).join('') : `<p class="p-3 text-slate-500">No attendance days recorded for ${yr}.</p>`;
 
@@ -319,7 +319,9 @@
       document.getElementById('stu-fees').innerHTML = [1, 2, 3].map(term => {
         const tp = pays.filter(p => Number(p.term) === term && Number(p.reversed || 0) !== 1);
         const paidSum = tp.reduce((s, p) => s + Number(p.amount), 0);
+        const termExpected = termDues[term - 1];
         const termBal = Math.max(0, termExpected - paidSum);
+        const termOverridden = (DB.studentTermFees || []).some(item => item.student_id === stu.id && Number(item.academic_year) === yr && Number(item.term) === term);
         const rows = Object.entries(rates).map(([cat, amt]) => {
           const isExcl = Boolean(excl[cat]);
           const catPaid = tp.filter(p => p.category === cat).reduce((s, p) => s + Number(p.amount), 0);
@@ -338,7 +340,7 @@
         `).join('');
         return `<div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
           <div class="flex flex-wrap justify-between pb-2 mb-2 border-b border-slate-800 gap-2">
-            <span class="font-bold text-sm text-white">Term ${term} (${yr})</span>
+            <span class="font-bold text-sm text-white">Term ${term} (${yr})${termOverridden ? ' • Adjusted' : ''}</span>
             <span class="text-xs font-bold ${termBal > 0 ? 'text-amber-400' : 'text-emerald-400'}">
               Expected: KES ${termExpected.toLocaleString()} | Paid: KES ${paidSum.toLocaleString()} | Bal: KES ${termBal.toLocaleString()}
             </span>
