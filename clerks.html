@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -199,7 +198,7 @@
       await runButtonAction(btn, fn);
     }
 
-    let DB = { settings: null, classes: [], students: [], payments: [], otherPayments: [] };
+    let DB = { settings: null, classes: [], students: [], payments: [], otherPayments: [], studentTermFees: [] };
     let editableFees = {};
     const today = () => new Date().toISOString().split('T')[0];
 
@@ -326,22 +325,25 @@
       const rates = DB.settings?.term_fees || {};
       const excl = stu.excluded_categories || {};
       const pays = DB.payments.filter(p => p.student_id === stu.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
-
-      let annualExpected = 0;
-      let annualPaid = pays.reduce((s, p) => s + Number(p.amount), 0);
-      const itemBalances = [];
-
-      Object.entries(rates).forEach(([cat, termRate]) => {
-        if (excl[cat]) return;
-        const expected3Terms = Number(termRate || 0) * 3;
-        const paidForCat = pays.filter(p => p.category === cat).reduce((s, p) => s + Number(p.amount), 0);
-        const bal = Math.max(0, expected3Terms - paidForCat);
-        annualExpected += expected3Terms;
-        if (bal > 0) itemBalances.push(`${cat}: KES ${bal.toLocaleString()}`);
+      const baseTermExpected = Object.entries(rates).reduce((sum, [category, amount]) => excl[category] ? sum : sum + Number(amount || 0), 0);
+      const termBreakdowns = [1, 2, 3].map(term => {
+        const override = (DB.studentTermFees || []).find(item => item.student_id === stu.id && Number(item.academic_year) === yr && Number(item.term) === term);
+        const expected = override ? Number(override.due_amount) : baseTermExpected;
+        const paid = pays.filter(payment => Number(payment.term) === term).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+        return { term, expected, paid, balance: Math.max(0, expected - paid), overridden: Boolean(override) };
       });
-
-      const totalBalance = Math.max(0, annualExpected - annualPaid);
-      return { annualExpected, annualPaid, totalBalance, itemBalances, pays, rates, excl };
+      const annualExpected = termBreakdowns.reduce((sum, item) => sum + item.expected, 0);
+      let annualPaid = pays.reduce((s, p) => s + Number(p.amount), 0);
+      const totalBalance = termBreakdowns.reduce((sum, item) => sum + item.balance, 0);
+      const hasOverrides = termBreakdowns.some(item => item.overridden);
+      const itemBalances = hasOverrides
+        ? (totalBalance ? [`Adjusted term balances: KES ${totalBalance.toLocaleString()}`] : [])
+        : Object.entries(rates).flatMap(([category, termRate]) => {
+            if (excl[category]) return [];
+            const balance = Math.max(0, Number(termRate || 0) * 3 - pays.filter(payment => payment.category === category).reduce((sum, payment) => sum + Number(payment.amount), 0));
+            return balance ? [`${category}: KES ${balance.toLocaleString()}`] : [];
+          });
+      return { annualExpected, annualPaid, totalBalance, itemBalances, pays, rates, excl, termBreakdowns };
     }
 
     function updateFeePdfStudents() {
@@ -389,14 +391,11 @@
 
       document.getElementById('clerk-students').innerHTML = visibleStudents.map(stu => {
         const cls = DB.classes.find(c => c.id === stu.class_id);
-        const { annualExpected, annualPaid, totalBalance, itemBalances, pays, excl } = getYearBreakdown(stu, yr);
-        const termExpected = Math.round(annualExpected / 3);
+        const { annualExpected, annualPaid, totalBalance, itemBalances, termBreakdowns, excl } = getYearBreakdown(stu, yr);
 
-        const terms = [1, 2, 3].map(t => {
-          const tp = pays.filter(p => Number(p.term) === t).reduce((s, p) => s + Number(p.amount), 0);
-          const termBalance = Math.max(0, termExpected - tp);
+        const terms = termBreakdowns.map(({ term, expected, paid, balance, overridden }) => {
           return `<div class="bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs">
-            <span class="text-slate-400">Term ${t}:</span> <b class="text-emerald-400">Paid ${tp.toLocaleString()}</b> / Due ${termExpected.toLocaleString()} • <b class="${termBalance ? 'text-amber-300' : 'text-emerald-300'}">Balance ${termBalance.toLocaleString()}</b>
+            <div class="flex items-center justify-between gap-2"><span><span class="text-slate-400">Term ${term}:</span> <b class="text-emerald-400">Paid ${paid.toLocaleString()}</b> / Due ${expected.toLocaleString()} • <b class="${balance ? 'text-amber-300' : 'text-emerald-300'}">Balance ${balance.toLocaleString()}</b>${overridden ? '<span class="text-sky-300"> • edited</span>' : ''}</span><button type="button" onclick="editStudentTermDue(this, '${stu.id}', ${yr}, ${term})" class="shrink-0 text-sky-300 hover:text-sky-200">Edit Due</button></div>
           </div>`;
         }).join('');
 
@@ -423,6 +422,29 @@
           ${itemBalances.length ? `<p class="text-[11px] text-amber-300/90">Pending Voteheads (${yr}): ${itemBalances.join(' | ')}</p>` : `<p class="text-[11px] text-emerald-400">All included items cleared for ${yr}.</p>`}
         </div>`;
       }).join('');
+    }
+
+    async function editStudentTermDue(btn, studentId, year, term) {
+      await runButtonAction(btn, async () => {
+        const student = DB.students.find(item => item.id === studentId);
+        const breakdown = getYearBreakdown(student, year).termBreakdowns.find(item => item.term === term);
+        const input = prompt(`Set Term ${term} amount due for ${student?.full_name || 'student'} (KES):`, String(breakdown?.expected ?? 0));
+        if (input === null) return;
+        const dueAmount = Number(input);
+        if (!Number.isFinite(dueAmount) || dueAmount < 0) return toast('Enter a non-negative amount', true);
+        const res = await fetch(apiUrl(`/api/clerks/students/${studentId}/fee-balance`), {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ academic_year: year, term, due_amount: dueAmount })
+        });
+        const data = await res.json();
+        if (!res.ok) return toast(data.error || 'Failed to update term due', true);
+        const updatedFee = { student_id: studentId, academic_year: year, term, due_amount: dueAmount, updated_at: data.updated_at };
+        const feeIndex = (DB.studentTermFees || []).findIndex(item => item.student_id === studentId && Number(item.academic_year) === year && Number(item.term) === term);
+        if (feeIndex < 0) DB.studentTermFees.push(updatedFee);
+        else DB.studentTermFees[feeIndex] = updatedFee;
+        renderClerks();
+        toast(`Term ${term} due updated for ${student?.full_name || 'student'}`);
+      });
     }
 
     async function toggleExcl(btn, studentId, cat) {
@@ -487,32 +509,16 @@
       document.getElementById('recent-payment-list').innerHTML = list.length ? list.map(p => {
         const stu = DB.students.find(s => s.id === p.student_id);
         const reason = ['Other', 'Non-Fee Payment'].includes(p.category) ? (p.other_reason || p.category) : p.category;
-        const hoursRemaining = p.created_at ? Math.max(0, 72 - (Date.now() - new Date(p.created_at).getTime()) / 3600000) : 0;
         return `<div class="bg-slate-950 border ${Number(p.reversed) ? 'border-rose-700/50' : 'border-slate-800'} rounded-lg p-2 text-[11px]">
           <p class="text-white font-semibold">${stu?.full_name || 'Student'} (${stu?.adm_no || '-'})</p>
           <p class="text-slate-400">${reason} • KES ${Number(p.amount).toLocaleString()} • ${p.payment_date || ''} • ${String(p.created_at || '').replace('T',' ').slice(0,16)}</p>
-          ${Number(p.reversed) ? `<p class="text-rose-300">Reversed: ${p.reversal_reason || '-'}</p>` : `<div class="flex flex-wrap gap-2 mt-1"><button type="button" onclick="printRecordedPayment('${p.id}')" class="text-sky-300">Download Receipt</button>${hoursRemaining > 0 ? `<button type="button" onclick="reversePayment(this,'${p.id}')" class="text-rose-300">Reverse</button><span class="text-amber-300">Reversal expires in ${hoursRemaining.toFixed(1)} hours</span>` : '<span class="text-slate-500">Reversal window expired</span>'}</div>`}
+          ${Number(p.reversed) ? `<p class="text-rose-300">Previously reversed: ${p.reversal_reason || '-'}</p>` : '<button type="button" onclick="printRecordedPayment(\'' + p.id + '\')" class="mt-1 text-sky-300">Download Receipt</button>'}
         </div>`;
       }).join('') : '<p class="text-xs text-slate-500">No recent payments.</p>';
     }
 
     function printRecordedPayment(id) {
       printSinglePaymentReceipt((DB.payments || []).find(p => p.id === id));
-    }
-
-    async function reversePayment(btn, id) {
-      await runButtonAction(btn, async () => {
-        const reason = prompt('Enter the reason for reversing this payment. This is required:');
-        if (!reason || !reason.trim()) return toast('A reversal reason is required', true);
-        const res = await fetch(apiUrl(`/api/clerks/payments/${id}/reverse`), {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reversal_reason: reason, reversed_by: 'Clerks Office' })
-        });
-        const data = await res.json();
-        if (!res.ok) return toast(data.error || 'Failed to reverse payment', true);
-        toast('Payment reversed and Admin notified');
-        await loadState();
-      });
     }
 
     async function sendItemizedReminder(btn, studentId, yr) {
@@ -647,12 +653,9 @@
         let paid = report.annualPaid;
         if (pdfTerm !== 'ALL') {
           const termNumber = Number(pdfTerm);
-          const termPays = report.pays.filter(p => Number(p.term) === termNumber && Number(p.reversed || 0) !== 1);
-          paid = termPays.reduce((sum,p) => sum + Number(p.amount || 0), 0);
-          expected = 0;
-          Object.entries(report.rates).forEach(([cat, rate]) => {
-            if (!report.excl[cat]) expected += Number(rate || 0);
-          });
+          const termReport = report.termBreakdowns.find(item => item.term === termNumber);
+          expected = termReport?.expected || 0;
+          paid = termReport?.paid || 0;
         }
         const balance = Math.max(0, expected - paid);
         body += `<tr><td>${stu.adm_no}</td><td>${stu.full_name}</td><td>${cls?.name || ''}</td><td>KES ${expected.toLocaleString()}</td><td>KES ${paid.toLocaleString()}</td><td>KES ${balance.toLocaleString()}</td></tr>`;
