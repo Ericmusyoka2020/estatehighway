@@ -138,10 +138,10 @@
       <div id="p-exams" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5">
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
           <div class="space-y-2">
-            <div class="flex items-center justify-between"><label class="text-xs text-slate-400">Grade Rules</label><button type="button" onclick="addGradeRow()" class="px-2 py-1 rounded-lg bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs">+ Add Grade</button></div>
+            <div class="flex flex-wrap items-center justify-between gap-2"><label class="text-xs text-slate-400" for="grade-term">Term Grading Rules</label><div class="flex items-center gap-2"><select id="grade-term" onchange="renderTermGradeRules()" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select><button type="button" onclick="addGradeRow()" class="px-2 py-1 rounded-lg bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs">+ Add Grade</button></div></div>
             <div id="grade-rule-list" class="space-y-1"></div>
           </div>
-          <button type="button" onclick="saveExamSettings(this)" class="self-end px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Save Grade Rules</button>
+          <button type="button" onclick="saveTermGradeRules(this)" class="self-end px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Save Term Grade Rules</button>
         </div>
         <div class="flex flex-wrap gap-2">
           <button type="button" onclick="printExamSummary()" class="px-3 py-2 rounded-lg bg-sky-600 text-white text-xs font-semibold">Download Exam PDF</button>
@@ -356,7 +356,7 @@
     function renderAll() {
       renderAtt(); renderStudents(); renderExamsDropdown(); renderClassFees(); renderNotices(); renderAssignments();
       renderStudentTrends();
-      if (!document.getElementById('grade-rule-list').children.length) renderGradeRuleRows({A:75,B:65,C:50,D:40,E:0});
+      renderTermGradeRules();
     }
 
     function renderAtt() {
@@ -371,7 +371,7 @@
             <p class="text-xs text-slate-400">Parent: ${s.guardian_name} • ID: ${s.guardian_id_no} • ${s.guardian_phone}</p>
           </div>
           <div class="flex gap-2">
-            ${['Present', 'Late', 'Absent'].map(st => `
+            ${['Present', 'Absent'].map(st => `
               <label class="cursor-pointer">
                 <input type="radio" name="a-${s.id}" value="${st}" ${cur === st ? 'checked' : ''} class="sr-only peer" />
                 <span class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 text-slate-400 peer-checked:bg-sky-600 peer-checked:text-white peer-checked:border-sky-500">${st}</span>
@@ -545,23 +545,43 @@
       Object.entries(rules).sort((a,b) => Number(b[1]) - Number(a[1])).forEach(([grade, minimum]) => addGradeRow(grade, minimum));
     }
 
-    async function saveExamSettings(btn) {
+    function renderTermGradeRules() {
+      const year = Number(document.getElementById('cls-year').value || 2026);
+      const term = Number(document.getElementById('grade-term').value || 1);
+      const saved = (DB.termGradeRules || []).find(rule => rule.class_id === activeClassId && Number(rule.academic_year) === year && Number(rule.term) === term);
+      renderGradeRuleRows(saved?.grade_rules || {A:75,B:65,C:50,D:40,E:0});
+    }
+
+    async function saveTermGradeRules(btn) {
       await runButtonAction(btn, async () => {
-        const examId = document.getElementById('ex-select').value;
-        if (!examId) return toast('Select an exam first', true);
+        const academic_year = Number(document.getElementById('cls-year').value || 2026);
+        const term = Number(document.getElementById('grade-term').value || 1);
         const gradeRules = {};
         document.querySelectorAll('.grade-rule-row').forEach(row => {
           const grade = row.querySelector('.grade-name').value.trim().toUpperCase();
           const minimum = Number(row.querySelector('.grade-minimum').value || 0);
           if (grade) gradeRules[grade] = minimum;
         });
-        const res = await fetch(apiUrl(`/api/class/exams/${examId}/settings`), {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ grade_rules: gradeRules, remarks: {} })
+        if (!Object.keys(gradeRules).length) return toast('Add at least one grade rule', true);
+        const res = await fetch(apiUrl('/api/class/term-grade-rules'), {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ class_id: activeClassId, academic_year, term, grade_rules: gradeRules })
         });
-        if (!res.ok) return toast('Failed to save grade rules', true);
-        toast('Grade rules saved');
-        await initPublic();
+        const data = await res.json();
+        if (!res.ok) return toast(data.error || 'Failed to save term grade rules', true);
+        const savedRules = { class_id: activeClassId, academic_year, term, grade_rules: gradeRules };
+        const rulesIndex = (DB.termGradeRules || []).findIndex(rule => rule.class_id === activeClassId && Number(rule.academic_year) === academic_year && Number(rule.term) === term);
+        if (rulesIndex < 0) DB.termGradeRules.push(savedRules);
+        else DB.termGradeRules[rulesIndex] = savedRules;
+        const examIds = new Set(DB.exams.filter(exam => exam.class_id === activeClassId && Number(exam.academic_year || 2026) === academic_year && Number(exam.term) === term).map(exam => exam.id));
+        const orderedGrades = Object.entries(gradeRules).map(([grade, minimum]) => ({ grade, minimum: Number(minimum) })).sort((left, right) => right.minimum - left.minimum);
+        DB.examResults.forEach(result => {
+          if (examIds.has(result.exam_id)) result.performance_level = orderedGrades.find(item => Number(result.average_marks || 0) >= item.minimum)?.grade || orderedGrades[orderedGrades.length - 1].grade;
+        });
+        renderTermGradeRules();
+        renderExamSheet();
+        renderStudentTrends();
+        toast(`Term ${term} grade rules saved and existing grades updated`);
       });
     }
 
@@ -593,10 +613,6 @@
       const prev = sel.value;
       sel.innerHTML = exs.length ? exs.map(e => `<option value="${e.id}">${e.exam_name} (Term ${e.term} • ${yr})</option>`).join('') : `<option value="">No exams for ${yr}</option>`;
       if (prev && exs.some(e => e.id === prev)) sel.value = prev;
-      const exam = exs.find(e => e.id === sel.value);
-      if (exam) {
-        renderGradeRuleRows(exam.grade_rules && Object.keys(exam.grade_rules).length ? exam.grade_rules : {A:75,B:65,C:50,D:40,E:0});
-      }
       const subjectOptions = [...new Set(DB.students.filter(s => s.class_id === activeClassId).flatMap(s => Array.isArray(s.subjects) ? s.subjects : []))];
       const subjectFilter = document.getElementById('exam-subject-filter');
       const previousSubject = subjectFilter?.value || 'ALL';
@@ -610,8 +626,9 @@
     function activeExamGradeSettings() {
       const examId = document.getElementById('ex-select')?.value;
       const exam = (DB.exams || []).find(e => e.id === examId);
+      const termRules = (DB.termGradeRules || []).find(rule => rule.class_id === activeClassId && Number(rule.academic_year) === Number(exam?.academic_year || 2026) && Number(rule.term) === Number(exam?.term));
       return {
-        gradeRules: exam?.grade_rules || {A:75,B:65,C:50,D:40,E:0},
+        gradeRules: termRules?.grade_rules || {A:75,B:65,C:50,D:40,E:0},
         remarks: exam?.remarks || {90:'Excellent',75:'Good work',50:'Improving',0:'Needs support'}
       };
     }
@@ -798,11 +815,18 @@
 
     function renderAssignments() {
       if (!document.getElementById('as-question-list').children.length) addAssignmentQuestion();
-      const sts = DB.students.filter(s => s.class_id === activeClassId);
-      const subs = DB.settings?.custom_subjects || ['Mathematics', 'English', 'Kiswahili'];
-      document.getElementById('as-subject').innerHTML = subs.map(s => `<option>${s}</option>`).join('');
-      document.getElementById('as-students').innerHTML = sts.map(s => `<option value="${s.id}">${s.adm_no} — ${s.full_name}</option>`).join('');
-      const list = (DB.assignments || []).filter(a => a.class_id === activeClassId);
+      const sts = DB.students.filter(s => String(s.class_id) === String(activeClassId));
+      const subs = [...new Set([
+        ...(Array.isArray(DB.settings?.custom_subjects) ? DB.settings.custom_subjects : []),
+        ...sts.flatMap(student => Array.isArray(student.subjects) ? student.subjects : [])
+      ])].sort((a, b) => a.localeCompare(b));
+      document.getElementById('as-subject').innerHTML = subs.length
+        ? subs.map(subject => `<option value="${subject}">${subject}</option>`).join('')
+        : '<option value="">No subjects available</option>';
+      document.getElementById('as-students').innerHTML = sts.length
+        ? sts.map(student => `<option value="${student.id}">${student.adm_no} — ${student.full_name}</option>`).join('')
+        : '<option value="" disabled>No students in this class</option>';
+      const list = (DB.assignments || []).filter(a => String(a.class_id) === String(activeClassId));
       document.getElementById('assignment-list').innerHTML = list.length ? list.map(a => {
         const targets = Array.isArray(a.student_ids) && a.student_ids.length ? a.student_ids : sts.map(s => s.id);
         const targetSts = sts.filter(s => targets.includes(s.id));
@@ -950,14 +974,15 @@
       const rates = DB.settings?.term_fees || {};
       students.forEach(s => {
         const excl = s.excluded_categories || {};
-        const termBill = Object.entries(rates).reduce((sum,[cat,amt]) => excl[cat] ? sum : sum + Number(amt || 0),0);
+        const baseTermBill = Object.entries(rates).reduce((sum,[cat,amt]) => excl[cat] ? sum : sum + Number(amt || 0),0);
+        const termDues = [1, 2, 3].map(termNumber => Number((DB.studentTermFees || []).find(item => item.student_id === s.id && Number(item.academic_year) === yr && Number(item.term) === termNumber)?.due_amount ?? baseTermBill));
         const payments = (DB.payments || []).filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
         let paid = payments.reduce((sum,p) => sum + Number(p.amount || 0),0);
-        let expected = termBill * 3;
+        let expected = termDues.reduce((sum, due) => sum + due, 0);
         if (term !== 'ALL') {
           const termNumber = Number(term);
           paid = payments.filter(p => Number(p.term) === termNumber).reduce((sum,p) => sum + Number(p.amount || 0),0);
-          expected = termBill;
+          expected = termDues[termNumber - 1];
         }
         body += `<tr><td>${s.adm_no}</td><td>${s.full_name}</td><td>KES ${expected.toLocaleString()}</td><td>KES ${paid.toLocaleString()}</td><td>KES ${Math.max(0,expected-paid).toLocaleString()}</td></tr>`;
       });
@@ -968,7 +993,7 @@
     function renderClassFees() {
       const yr = Number(document.getElementById('cls-year').value || 2026);
       const rates = DB.settings?.term_fees || {};
-      const sts = DB.students.filter(s => s.class_id === activeClassId);
+      let sts = DB.students.filter(s => s.class_id === activeClassId);
       const studentSelector = document.getElementById('cls-fee-student');
       if (studentSelector) {
         const previous = studentSelector.value || 'ALL';
@@ -987,14 +1012,15 @@
       else if (sortMode === 'balance-desc' || sortMode === 'balance-asc') {
         const balanceFor = s => {
           const excl = s.excluded_categories || {};
-          const termBill = Object.entries(rates).reduce((sum,[k,v]) => excl[k] ? sum : sum + Number(v || 0),0);
+          const baseTermBill = Object.entries(rates).reduce((sum,[k,v]) => excl[k] ? sum : sum + Number(v || 0),0);
+          const termDues = [1, 2, 3].map(termNumber => Number((DB.studentTermFees || []).find(item => item.student_id === s.id && Number(item.academic_year) === yr && Number(item.term) === termNumber)?.due_amount ?? baseTermBill));
           const sp = (DB.payments || []).filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
           if (selectedTerm === 'ALL') {
-            const paid = sp.reduce((sum,p) => sum + Number(p.amount || 0),0);
-            return Math.max(0,(termBill*3)-paid);
+            return termDues.reduce((sum, due, index) => sum + Math.max(0, due - sp.filter(payment => Number(payment.term) === index + 1).reduce((paidSum, payment) => paidSum + Number(payment.amount || 0), 0)), 0);
           }
-          const paid = sp.filter(p => Number(p.term) === Number(selectedTerm)).reduce((sum,p) => sum + Number(p.amount || 0),0);
-          return Math.max(0,termBill-paid);
+          const termNumber = Number(selectedTerm);
+          const paid = sp.filter(p => Number(p.term) === termNumber).reduce((sum,p) => sum + Number(p.amount || 0),0);
+          return Math.max(0,termDues[termNumber - 1]-paid);
         };
         sts = [...sts].sort((a,b) => sortMode === 'balance-desc' ? balanceFor(b)-balanceFor(a) : balanceFor(a)-balanceFor(b));
       } else {
@@ -1002,20 +1028,21 @@
       }
       document.getElementById('cls-fee-rows').innerHTML = sts.length ? sts.map(s => {
         const excl = s.excluded_categories || {};
-        const termBill = Object.entries(rates).reduce((sum, [k, v]) => excl[k] ? sum : sum + Number(v || 0), 0);
+        const baseTermBill = Object.entries(rates).reduce((sum, [k, v]) => excl[k] ? sum : sum + Number(v || 0), 0);
+        const termDues = [1, 2, 3].map(termNumber => Number((DB.studentTermFees || []).find(item => item.student_id === s.id && Number(item.academic_year) === yr && Number(item.term) === termNumber)?.due_amount ?? baseTermBill));
         const sp = DB.payments.filter(p => p.student_id === s.id && Number(p.academic_year || 2026) === yr && Number(p.reversed || 0) !== 1 && p.category !== 'Non-Fee Payment');
         const t1 = sp.filter(p => Number(p.term) === 1).reduce((a, b) => a + Number(b.amount || 0), 0);
         const t2 = sp.filter(p => Number(p.term) === 2).reduce((a, b) => a + Number(b.amount || 0), 0);
         const t3 = sp.filter(p => Number(p.term) === 3).reduce((a, b) => a + Number(b.amount || 0), 0);
-        const bal = Math.max(0, (termBill * 3) - (t1 + t2 + t3));
-        const term1Balance = Math.max(0, termBill - t1);
-        const term2Balance = Math.max(0, termBill - t2);
-        const term3Balance = Math.max(0, termBill - t3);
-        const displayedBalance = selectedTerm === 'ALL' ? bal : Math.max(0, termBill - (selectedTerm === '1' ? t1 : selectedTerm === '2' ? t2 : t3));
+        const term1Balance = Math.max(0, termDues[0] - t1);
+        const term2Balance = Math.max(0, termDues[1] - t2);
+        const term3Balance = Math.max(0, termDues[2] - t3);
+        const bal = term1Balance + term2Balance + term3Balance;
+        const displayedBalance = selectedTerm === 'ALL' ? bal : selectedTerm === '1' ? term1Balance : selectedTerm === '2' ? term2Balance : term3Balance;
         return `<tr>
           <td class="p-3 font-semibold text-white">${s.full_name} (${s.adm_no})</td>
           <td class="p-3 text-slate-300">${s.guardian_name} • ID: ${s.guardian_id_no} • ${s.guardian_phone}</td>
-          ${selectedTerm === 'ALL' ? `<td class="p-3 text-right text-xs">Due ${termBill.toLocaleString()}<br><span class="text-emerald-300">Paid ${t1.toLocaleString()}</span><br><span class="${term1Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term1Balance.toLocaleString()}</span></td><td class="p-3 text-right text-xs">Due ${termBill.toLocaleString()}<br><span class="text-emerald-300">Paid ${t2.toLocaleString()}</span><br><span class="${term2Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term2Balance.toLocaleString()}</span></td><td class="p-3 text-right text-xs">Due ${termBill.toLocaleString()}<br><span class="text-emerald-300">Paid ${t3.toLocaleString()}</span><br><span class="${term3Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term3Balance.toLocaleString()}</span></td>` : `<td colspan="3" class="p-3 text-right text-xs">Term ${selectedTerm} Due ${termBill.toLocaleString()} • Paid ${selectedTerm === '1' ? t1.toLocaleString() : selectedTerm === '2' ? t2.toLocaleString() : t3.toLocaleString()} • Balance ${displayedBalance.toLocaleString()}</td>`}
+          ${selectedTerm === 'ALL' ? `<td class="p-3 text-right text-xs">Due ${termDues[0].toLocaleString()}<br><span class="text-emerald-300">Paid ${t1.toLocaleString()}</span><br><span class="${term1Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term1Balance.toLocaleString()}</span></td><td class="p-3 text-right text-xs">Due ${termDues[1].toLocaleString()}<br><span class="text-emerald-300">Paid ${t2.toLocaleString()}</span><br><span class="${term2Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term2Balance.toLocaleString()}</span></td><td class="p-3 text-right text-xs">Due ${termDues[2].toLocaleString()}<br><span class="text-emerald-300">Paid ${t3.toLocaleString()}</span><br><span class="${term3Balance ? 'text-amber-300' : 'text-emerald-300'}">Bal ${term3Balance.toLocaleString()}</span></td>` : `<td colspan="3" class="p-3 text-right text-xs">Term ${selectedTerm} Due ${termDues[Number(selectedTerm) - 1].toLocaleString()} • Paid ${selectedTerm === '1' ? t1.toLocaleString() : selectedTerm === '2' ? t2.toLocaleString() : t3.toLocaleString()} • Balance ${displayedBalance.toLocaleString()}</td>`}
           <td class="p-3 text-right font-bold ${displayedBalance > 0 ? 'text-amber-400' : 'text-emerald-400'}">KES ${displayedBalance.toLocaleString()}</td>
           <td class="p-3"><button type="button" onclick="printStudentPaymentHistory('${s.id}',${yr})" class="px-2 py-1 rounded-lg bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs">Download Receipts</button></td>
         </tr>`;
