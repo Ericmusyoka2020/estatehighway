@@ -108,10 +108,10 @@
               <option value="present_desc">Sort: Highest Present</option>
               <option value="absent_desc">Sort: Most Absent</option>
             </select>
-            <button type="button" onclick="printAttendanceExceptions()" class="px-3 py-2 rounded-lg bg-rose-600 text-white">Download Late/Absent PDF</button>
+            <button type="button" onclick="printAttendanceExceptions()" class="px-3 py-2 rounded-lg bg-rose-600 text-white">Download Absentees PDF</button>
           </div>
         </div>
-        <div id="att-kpis" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+        <div id="att-kpis" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div id="att-class-list" class="space-y-3"></div>
           <div class="space-y-4">
@@ -127,12 +127,6 @@
                 </tr>
               </thead>
               <tbody id="absent-rows" class="divide-y divide-slate-800"></tbody>
-            </table>
-          </div>
-          <div class="overflow-x-auto border border-slate-800 rounded-xl">
-            <table class="w-full text-left text-xs min-w-[500px]">
-              <thead class="bg-slate-950 text-amber-300 border-b border-slate-800"><tr><th class="p-3">Late Student</th><th class="p-3">Grade/Class</th><th class="p-3">Admission</th><th class="p-3">Late Count</th></tr></thead>
-              <tbody id="late-rows" class="divide-y divide-slate-800"></tbody>
             </table>
           </div>
           <div id="attendance-search-counts" class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs"></div>
@@ -454,14 +448,12 @@
       const dayAtt = DB.attendance.filter(a => a.attendance_date === d && (clsFilter === 'ALL' || a.class_id === clsFilter));
       const present = dayAtt.filter(a => a.status === 'Present').length;
       const absent = dayAtt.filter(a => a.status === 'Absent');
-      const late = dayAtt.filter(a => a.status === 'Late');
       const search = (document.getElementById('att-student-search')?.value || '').trim().toLowerCase();
 
       document.getElementById('att-kpis').innerHTML = `
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Enrolled Scope</p><p class="text-lg font-bold text-white">${students.length}</p></div>
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Present (${d})</p><p class="text-lg font-bold text-emerald-400">${present}</p></div>
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Absent (${d})</p><p class="text-lg font-bold text-rose-400">${absent.length}</p></div>
-        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Late (${d})</p><p class="text-lg font-bold text-amber-400">${late.length}</p></div>
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5"><p class="text-xs text-slate-400">Marked Records</p><p class="text-lg font-bold text-sky-400">${dayAtt.length}</p></div>
       `;
 
@@ -501,20 +493,11 @@
         </tr>`;
       }).join('') : `<tr><td colspan="5" class="p-4 text-center text-slate-500">No absent students recorded on ${d}.</td></tr>`;
 
-      let lateRows = late;
-      if (search) lateRows = lateRows.filter(a => { const st = DB.students.find(s => s.id === a.student_id); return `${st?.full_name || ''} ${st?.adm_no || ''}`.toLowerCase().includes(search); });
-      document.getElementById('late-rows').innerHTML = lateRows.length ? lateRows.map(a => {
-        const st = DB.students.find(s => s.id === a.student_id);
-        const cls = DB.classes.find(c => c.id === a.class_id);
-        const lateCount = DB.attendance.filter(r => r.student_id === a.student_id && r.status === 'Late').length;
-        return `<tr><td class="p-3 font-semibold text-white">${st?.full_name || '-'}</td><td class="p-3 text-slate-300">${cls?.name || '-'}</td><td class="p-3 font-mono text-sky-300">${st?.adm_no || '-'}</td><td class="p-3 text-amber-300 font-bold">${lateCount}</td></tr>`;
-      }).join('') : `<tr><td colspan="4" class="p-4 text-center text-slate-500">No late students recorded on ${d}.</td></tr>`;
-
       const countMatches = search ? students.filter(st => `${st.full_name} ${st.adm_no}`.toLowerCase().includes(search)).map(st => {
-        const lateCount = DB.attendance.filter(r => r.student_id === st.id && r.status === 'Late').length;
+        const presentCount = DB.attendance.filter(r => r.student_id === st.id && r.status === 'Present').length;
         const absentCount = DB.attendance.filter(r => r.student_id === st.id && r.status === 'Absent').length;
-        return `<span class="text-white font-semibold">${st.full_name}</span> (${st.adm_no}) — <span class="text-amber-300">Late ${lateCount}</span> • <span class="text-rose-300">Absent ${absentCount}</span>`;
-      }).join('<br>') : 'Search by student name or admission number to show total Late and Absent occurrences.';
+        return `<span class="text-white font-semibold">${st.full_name}</span> (${st.adm_no}) — <span class="text-emerald-300">Present ${presentCount}</span> • <span class="text-rose-300">Absent ${absentCount}</span>`;
+      }).join('<br>') : 'Search by student name or admission number to show Present and Absent totals.';
       document.getElementById('attendance-search-counts').innerHTML = countMatches;
     }
 
@@ -529,23 +512,22 @@
       const d = document.getElementById('att-date').value || today();
       const clsFilter = document.getElementById('att-class').value;
       const search = (document.getElementById('att-student-search')?.value || '').trim().toLowerCase();
-      let records = DB.attendance.filter(a => a.attendance_date === d && ['Late','Absent'].includes(a.status) && (clsFilter === 'ALL' || a.class_id === clsFilter));
+      let records = DB.attendance.filter(a => a.attendance_date === d && a.status === 'Absent' && (clsFilter === 'ALL' || a.class_id === clsFilter));
       if (search) records = records.filter(a => { const st = DB.students.find(s => s.id === a.student_id); return `${st?.full_name || ''} ${st?.adm_no || ''}`.toLowerCase().includes(search); });
-      let body = `<p>Date: ${d}</p><table><thead><tr><th>Status</th><th>Admission</th><th>Student</th><th>Grade/Class</th><th>Total Late</th><th>Total Absent</th></tr></thead><tbody>`;
+      let body = `<p>Date: ${d}</p><table><thead><tr><th>Admission</th><th>Student</th><th>Grade/Class</th><th>Guardian</th><th>Guardian Phone</th><th>Total Absences</th></tr></thead><tbody>`;
       records.forEach(a => {
         const st = DB.students.find(s => s.id === a.student_id);
         const cls = DB.classes.find(c => c.id === a.class_id);
-        const lateCount = DB.attendance.filter(r => r.student_id === a.student_id && r.status === 'Late').length;
         const absentCount = DB.attendance.filter(r => r.student_id === a.student_id && r.status === 'Absent').length;
-        body += `<tr><td>${a.status}</td><td>${st?.adm_no || '-'}</td><td>${st?.full_name || '-'}</td><td>${cls?.name || '-'}</td><td>${lateCount}</td><td>${absentCount}</td></tr>`;
+        body += `<tr><td>${st?.adm_no || '-'}</td><td>${st?.full_name || '-'}</td><td>${cls?.name || '-'}</td><td>${st?.guardian_name || '-'}</td><td>${st?.guardian_phone || '-'}</td><td>${absentCount}</td></tr>`;
       });
       body += '</tbody></table>';
-      openPrintDocument(`Late and Absent Attendance - ${d}`, body);
+      openPrintDocument(`Absent Students - ${d}`, body);
     }
 
     function renderAdminStudentSearch() {
       const query = (document.getElementById('admin-student-search')?.value || '').trim().toLowerCase();
-      const matches = (DB.students || []).filter(student => !query || `${student.full_name} ${student.adm_no} ${student.guardian_name || ''}`.toLowerCase().includes(query)).slice(0, 40);
+      const matches = (DB.students || []).filter(student => !query || `${student.full_name} ${student.adm_no} ${student.guardian_name || ''} ${student.guardian_id_no || ''} ${student.guardian_phone || ''}`.toLowerCase().includes(query)).slice(0, 40);
       document.getElementById('admin-student-results').innerHTML = matches.map(student => {
         const cls = DB.classes.find(item => item.id === student.class_id);
         return `<button type="button" onclick="openAdminStudentReport('${student.id}')" class="w-full text-left bg-slate-950 border ${student.id === selectedAdminStudentId ? 'border-sky-500' : 'border-slate-800'} rounded-lg p-2.5"><span class="block text-xs font-semibold text-white">${student.full_name}</span><span class="text-[11px] text-slate-400">${student.adm_no} • ${cls?.name || '-'}</span></button>`;
@@ -574,7 +556,7 @@
       const billPaid = bills.reduce((sum,bill) => sum + Number(bill.amount || 0) - Number(bill.balance || 0), 0);
       document.getElementById('admin-student-report-title').textContent = `${student.full_name} (${student.adm_no})`;
       document.getElementById('admin-student-report').innerHTML = `
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Class: <b class="text-white">${cls?.name || '-'}</b></p><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Guardian: <b class="text-white">${student.guardian_name || '-'}</b> • ${student.guardian_phone || '-'}</p><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Attendance: <b class="text-emerald-300">${attendance.filter(record => record.status === 'Present').length} present</b> • <b class="text-amber-300">${attendance.filter(record => record.status === 'Late').length} late</b> • <b class="text-rose-300">${attendance.filter(record => record.status === 'Absent').length} absent</b></p><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Non-fee bills: <b class="text-white">KES ${billTotal.toLocaleString()}</b> • Paid: <b class="text-emerald-300">KES ${billPaid.toLocaleString()}</b> • Balance: <b class="text-amber-300">KES ${Math.max(0,billTotal-billPaid).toLocaleString()}</b></p></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Class: <b class="text-white">${cls?.name || '-'}</b></p><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Guardian: <b class="text-white">${student.guardian_name || '-'}</b> • ${student.guardian_phone || '-'}</p><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Attendance: <b class="text-emerald-300">${attendance.filter(record => record.status === 'Present').length} present</b> • <b class="text-rose-300">${attendance.filter(record => record.status === 'Absent').length} absent</b></p><p class="bg-slate-950 rounded-lg p-3 text-slate-300">Non-fee bills: <b class="text-white">KES ${billTotal.toLocaleString()}</b> • Paid: <b class="text-emerald-300">KES ${billPaid.toLocaleString()}</b> • Balance: <b class="text-amber-300">KES ${Math.max(0,billTotal-billPaid).toLocaleString()}</b></p></div>
         <div class="overflow-x-auto border border-slate-800 rounded-xl"><table class="w-full min-w-[560px] text-left text-xs"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2">Subject</th><th class="p-2">Average</th><th class="p-2">Exam History</th></tr></thead><tbody>${Object.entries(subjectValues).map(([subject,values]) => { const average=values.reduce((sum,item)=>sum+item.mark,0)/values.length; return `<tr class="border-t border-slate-800"><td class="p-2 text-sky-300">${subject}</td><td class="p-2 text-white">${average.toFixed(1)}%</td><td class="p-2 text-slate-300">${values.map(item=>`${item.exam} (${item.year}): ${item.mark}%`).join(' • ')}</td></tr>`; }).join('') || '<tr><td class="p-3 text-slate-500" colspan="3">No exam subject results recorded.</td></tr>'}</tbody></table></div>
         <div class="overflow-x-auto border border-slate-800 rounded-xl"><table class="w-full min-w-[620px] text-left text-xs"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2">Date / Time</th><th class="p-2">Year / Term</th><th class="p-2">Reason</th><th class="p-2">Amount</th><th class="p-2">Status</th></tr></thead><tbody>${payments.map(payment => `<tr class="border-t border-slate-800"><td class="p-2">${String(payment.created_at || payment.payment_date || '-').replace('T',' ').slice(0,16)}</td><td class="p-2">${payment.academic_year || '-'} / ${payment.category === 'Non-Fee Payment' ? 'Non-Fee Bill' : `Term ${payment.term}`}</td><td class="p-2">${payment.other_reason || payment.category}</td><td class="p-2">KES ${Number(payment.amount).toLocaleString()}</td><td class="p-2 ${Number(payment.reversed) ? 'text-rose-300' : 'text-emerald-300'}">${Number(payment.reversed) ? 'Reversed' : 'Recorded'}</td></tr>`).join('') || '<tr><td class="p-3 text-slate-500" colspan="5">No payments recorded.</td></tr>'}</tbody></table></div>
         <div class="space-y-2">${bills.map(bill => `<div class="bg-slate-950 rounded-lg p-3 text-xs"><b class="text-white">${bill.category}: ${bill.reason}</b><p class="text-slate-400 mt-1">Year ${bill.academic_year || '-'} • Amount KES ${Number(bill.amount).toLocaleString()} • Paid KES ${(Number(bill.amount)-Number(bill.balance)).toLocaleString()} • Balance KES ${Number(bill.balance).toLocaleString()}</p></div>`).join('') || '<p class="text-xs text-slate-500">No non-fee bills recorded.</p>'}</div>`;
@@ -589,7 +571,10 @@
       const attendance = DB.attendance.filter(record => record.student_id === student.id);
       const payments = DB.payments.filter(payment => payment.student_id === student.id);
       const bills = (DB.otherPayments || []).filter(bill => bill.student_id === student.id);
-      let body = `<p>Admission: ${student.adm_no} • Student: ${student.full_name} • Class: ${DB.classes.find(cls=>cls.id===student.class_id)?.name || '-'}</p><p>Attendance: ${attendance.filter(x=>x.status==='Present').length} present, ${attendance.filter(x=>x.status==='Late').length} late, ${attendance.filter(x=>x.status==='Absent').length} absent.</p><h2>Subject Performance</h2><table><thead><tr><th>Subject</th><th>Average</th><th>Exam results</th></tr></thead><tbody>`;
+      const examRows = [...results].sort((a, b) => Number(a.exam.academic_year || 0) - Number(b.exam.academic_year || 0) || Number(a.exam.term || 0) - Number(b.exam.term || 0) || String(a.exam.exam_date || '').localeCompare(String(b.exam.exam_date || '')));
+      let body = `<p>Admission: ${student.adm_no} • Student: ${student.full_name} • Class: ${DB.classes.find(cls=>cls.id===student.class_id)?.name || '-'}</p><p>Attendance: ${attendance.filter(x=>x.status==='Present').length} present, ${attendance.filter(x=>x.status==='Absent').length} absent.</p><h2>Results By Exam</h2><table><thead><tr><th>Academic Year</th><th>Term</th><th>Exam</th><th>Total</th><th>Average</th><th>Grade</th><th>Position</th><th>Teacher Comment</th></tr></thead><tbody>`;
+      examRows.forEach(({exam, result}) => { body += `<tr><td>${exam.academic_year || '-'}</td><td>${exam.term || '-'}</td><td>${exam.exam_name}</td><td>${Number(result.total_marks || 0).toLocaleString()}</td><td>${Number(result.average_marks || 0).toFixed(1)}%</td><td>${result.performance_level || '-'}</td><td>${result.position || '-'}</td><td>${result.teacher_comment || '-'}</td></tr>`; });
+      body += '</tbody></table><h2>Subject Performance</h2><table><thead><tr><th>Subject</th><th>Average</th><th>Exam results</th></tr></thead><tbody>';
       subjects.forEach(subject => { const values=results.map(item=>({exam:item.exam,mark:Number(item.result.marks?.[subject])})).filter(item=>Number.isFinite(item.mark)); const average=values.reduce((sum,item)=>sum+item.mark,0)/(values.length||1); body += `<tr><td>${subject}</td><td>${average.toFixed(1)}%</td><td>${values.map(item=>`${item.exam.exam_name} ${item.exam.academic_year}: ${item.mark}%`).join(' | ')}</td></tr>`; });
       body += '</tbody></table><h2>Payments</h2><table><thead><tr><th>Date / Time</th><th>Reason</th><th>Amount</th><th>Status</th></tr></thead><tbody>';
       payments.forEach(payment => { body += `<tr><td>${String(payment.created_at || payment.payment_date || '-').replace('T',' ').slice(0,16)}</td><td>${payment.other_reason || payment.category}</td><td>KES ${Number(payment.amount).toLocaleString()}</td><td>${Number(payment.reversed) ? `Reversed: ${payment.reversal_reason || ''}` : 'Recorded'}</td></tr>`; });
